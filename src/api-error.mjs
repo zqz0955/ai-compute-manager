@@ -2,6 +2,7 @@ const errors = {
   BAD_REQUEST:[400,'請求格式不符'], CONTEXT_LIMIT:[400,'請求超出模型 Context 上限'],
   UNAUTHENTICATED:[401,'需要有效的 API Token'], SCOPE_REQUIRED:[403,'Token 權限不足'],
   ORIGIN_DENIED:[403,'只接受 IPv4 本機同源請求'], INFERENCE_DISABLED:[403,'推論尚未取得資格'],
+  CHAT_BASE_URL:[404,'Chat Completions 路徑重複。OpenAI SDK 的 Base URL 請填 http://127.0.0.1:8793/v1'],
   NOT_FOUND:[404,'查無接口或工作'], MODEL_UNAVAILABLE:[404,'查無已啟用的模型'],
   METHOD_NOT_ALLOWED:[405,'此接口不接受指定方法'], CONTENT_TYPE:[415,'需要 UTF-8 JSON'],
   BODY_LIMIT:[413,'請求內容超出上限'],

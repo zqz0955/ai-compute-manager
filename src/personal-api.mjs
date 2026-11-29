@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {fail,publicError} from './api-error.mjs';
-import {contexts,maximumOutput,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages} from './personal-limits.mjs';
-import {complete,createCompletionStream,hasKeys} from './inference-http.mjs';
+import {contexts,maximumOutput,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages,contextBaseOverhead,contextMessageOverhead} from './personal-limits.mjs';
+import {complete,createCompletionStream,hasKeys,personalBodyLimit} from './inference-http.mjs';
 import {placePersonal} from './personal-placement.mjs';
 
 const threadPath=/^\/acm\/v2\/threads\/([0-9a-f-]{36})(\/turns)?$/;
@@ -9,8 +9,19 @@ const cancelPath=/^\/acm\/v2\/jobs\/([0-9a-f-]{36})\/cancel$/;
 const devicePattern=/^[a-z][a-z0-9-]{0,23}$/;
 const modelPattern=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const text=(value,bytes)=>typeof value==='string'&&value.isWellFormed()&&value.trim()&&Buffer.byteLength(value)<=bytes;
-const contextCost=messages=>messages.reduce((sum,row)=>sum+Buffer.byteLength(row.content)+32,160);
+const contextCost=messages=>messages.reduce((sum,row)=>sum+Buffer.byteLength(row.content)+contextMessageOverhead,contextBaseOverhead);
 const params=['processor','temperature','top_p','context','max_tokens','max_completion_tokens','stream','stream_options'];
+// 先回報原文的實際容量。任何一項超限都不截取訊息或派送部分內容。
+function readApiMessages(messages){
+  if(!Array.isArray(messages)||!messages.length||messages.at(-1)?.role!=='user') throw fail('BAD_REQUEST');
+  if(messages.length>maximumApiMessages) throw fail('BODY_LIMIT',{reason:'message_count',maxMessages:maximumApiMessages});
+  if(messages.some(row=>!hasKeys(row,['role','content'])||!['system','user','assistant'].includes(row.role)||
+    typeof row.content!=='string'||!row.content.isWellFormed()||!row.content.trim())) throw fail('BAD_REQUEST');
+  const receivedBytes=messages.reduce((sum,row)=>sum+Buffer.byteLength(row.content),0);
+  if(receivedBytes>maximumApiTextBytes) throw fail('BODY_LIMIT',{reason:'message_size',limitBytes:maximumApiTextBytes,receivedBytes});
+  return messages;
+}
+
 const emptyBackend={
   devices:async()=>[],
   generate:async()=>{throw fail('PERSONAL_SITE_UNAVAILABLE');}
@@ -137,7 +148,10 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
           acm_max_output:Math.max(...choices.map(row=>row.acm_max_output))});
       recheck();
       keys?.record(token);
-      return json(200,{object:'list',data});
+      return json(200,{object:'list',data,acm_limits:{
+        requestBytes:personalBodyLimit,messageBytes:maximumApiTextBytes,messageCount:maximumApiMessages,
+        contextWindows:contexts,contextEstimate:'utf8_bytes',contextBaseOverhead,contextMessageOverhead
+      }});
     }
     if(match&&!match[2]){
       get('personal:read');
@@ -151,6 +165,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
     else permit('chat');
     const body=await post('personal:run');
     if(stopping||active.size>=limit) throw fail('BUSY');
+    const submitted=thread?null:readApiMessages(body?.messages);
     if(!hasKeys(body,[...params,...(thread?['device','model','content']:['model','messages'])]) ||
       ('stream' in body&&typeof body.stream!=='boolean') ||
       ('max_tokens' in body&&'max_completion_tokens' in body)) throw fail('BAD_REQUEST');
@@ -194,15 +209,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
         messages.unshift(...prior.splice(-2));
         contextTurns++;
       }
-    }else{
-      messages=body.messages;
-      if(!Array.isArray(messages)||!messages.length||messages.at(-1)?.role!=='user'||
-        messages.some(row=>!hasKeys(row,['role','content'])||!['system','user','assistant'].includes(row.role)||
-          typeof row.content!=='string'||!row.content.isWellFormed()||!row.content.trim())) throw fail('BAD_REQUEST');
-      if(messages.length>maximumApiMessages) throw fail('BODY_LIMIT',{reason:'message_count',maxMessages:maximumApiMessages});
-      const contentBytes=messages.reduce((sum,row)=>sum+Buffer.byteLength(row.content),0);
-      if(contentBytes>maximumApiTextBytes) throw fail('BODY_LIMIT',{reason:'message_size',limitBytes:maximumApiTextBytes,receivedBytes:contentBytes});
-    }
+    }else messages=submitted;
     const estimatedInputTokens=contextCost(messages);
     if(estimatedInputTokens+maxTokens>context) throw fail('CONTEXT_LIMIT',{reason:'utf8_context_estimate',
       estimatedInputTokens,contextTokens:context,requestedOutputTokens:maxTokens,availableInputTokens:context-maxTokens});

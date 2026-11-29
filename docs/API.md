@@ -12,6 +12,12 @@ V2.0 個人模式在 8793 提供真實 `GET /v1/models` 與 `POST /v1/chat/compl
 
 `GET /v1/acm-connection` 使用專用 Key，驗證有效性、可用權限及目前是否有合格推論設備，無模型載入。請求總數計入已授權且完成核對的模型清單、連線測試與已受理聊天。完成後記錄成功或失敗，以及引擎實際回報的輸入與輸出 token。用量按 Key 識別累積，輪替保留歷史。工作區登入憑證不列入統計。登錄保留最近的撤銷用量，累計明細滿 256 筆會先移除最早的撤銷明細，撤銷記錄仍有效。
 
+## SDK Base URL 與容量查詢
+
+SDK 的 Base URL 應設定為 `http://127.0.0.1:8793/v1`。SDK 會附加 `/chat/completions`。直接以 HTTP 呼叫時使用 `POST /v1/chat/completions`。若 SDK 把同一路段附加兩次，ACM 回傳 `404 CHAT_BASE_URL`，且不處理訊息。對正確端點使用其他方法會回傳 `405`。
+
+`GET /v1/models` 的 `acm_limits` 提供傳輸位元組、訊息原文字節及訊息數限制，以及保守 Context 估算參數。個別模型的 `acm_context` 與 `acm_max_output` 描述目前合格的資源預算。客戶端可用兩者在送出前判定整份資料是否可容納，實際派送仍重新核對設備。請保留原始訊息，依預算明確回報不足。
+
 ## 個人 Chat Completions 請求預算
 
 個人 `POST /v1/chat/completions` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB，再按實際設備及模型檢查 Context 和輸出預算。個人路徑的模型配置上限為 8,192 context／1,024 輸出，設備可要求更低。

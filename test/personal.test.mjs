@@ -119,9 +119,9 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   const data=JSON.stringify({model:'nx/demo:2b',context:8192,max_tokens:512,
     messages:[{role:'user',content:'Analyze sample CSV by region. '+Array.from({length:110},(_,index) =>
       'region='+(index%4)+',Units='+(30+index)+',Sales='+(32*index+41)).join('\n')}]});
-  const wire=(parts,headers={})=>new Promise((resolve,reject)=>{
-    const client=httpRequest(base+'/v1/chat/completions',{
-      method:'POST',headers:{authorization:'Bearer '+'w'.repeat(43),'content-type':'application/json',...headers}
+  const wire=(parts,headers={},path='/v1/chat/completions',method='POST')=>new Promise((resolve,reject)=>{
+    const client=httpRequest(base+path,{
+      method,headers:{authorization:'Bearer '+'w'.repeat(43),'content-type':'application/json',...headers}
     },res=>{
       const chunks=[];
       res.on('data',chunk=>chunks.push(chunk));
@@ -133,6 +133,11 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
     else send();
   });
   const padded=' '.repeat(70000)+data;
+  const duplicated=await wire([' '.repeat(231423)],{'content-length':231423},'/v1/chat/completions/chat/completions');
+  assert.equal(duplicated.status,404);
+  assert.equal(duplicated.body.error.code,'CHAT_BASE_URL');
+  const wrongMethod=await wire([''],{'content-length':231423},'/v1/chat/completions','PUT');
+  assert.equal(wrongMethod.status,405);
   const fixed=await wire([padded],{'content-length':Buffer.byteLength(padded),expect:'100-continue'});
   assert.equal(fixed.status,200);
   const byChunks=await wire([padded.slice(0,35000),padded.slice(35000)]);
@@ -144,6 +149,11 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   const overChunk=await wire([' '.repeat(132000),' '.repeat(132000)]);
   assert.equal(overChunk.status,413);
   assert.equal(overChunk.body.error.details.reason,'received_bytes');
+  const largeMessages=await request('/v1/chat/completions','w',{model:'nx/demo:2b',reasoning_effort:'low',max_tokens:384000,
+    messages:[{role:'system',content:'x'.repeat(58995)},{role:'user',content:'x'.repeat(168011)}]});
+  assert.equal(largeMessages.status,413);
+  assert.deepEqual((await largeMessages.json()).error.details,
+    {reason:'message_size',limitBytes:131072,receivedBytes:227006});
   const tooLong=await request('/v1/chat/completions','w',{model:'nx/demo:2b',context:8192,
     messages:[{role:'user',content:'data '.repeat(1700)}]});
   assert.equal(tooLong.status,400);

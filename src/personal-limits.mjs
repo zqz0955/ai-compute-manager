@@ -3,6 +3,8 @@ export const maximumApiTextBytes=128*1024;
 export const maximumApiMessages=64;
 export const maximumOutput=1024;
 export const maximumStoredOutput=49152;
+export const contextBaseOverhead=160;
+export const contextMessageOverhead=32;
 const gib=1024**3;
 
 // 保守的派送前估算，包含權重餘裕、系統預留和每 token 的額外空間。

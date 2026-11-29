@@ -27,6 +27,8 @@ const personalFiles=[
 ];
 const managementPath=/^\/acm\/v1\/(?:health|history|tasks|duals|nodes(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(?:\/(?:models|resident))?)?)$/;
 const ingressPaths=new Set(['/acm/v1/telemetry/challenge','/acm/v1/telemetry/snapshot']);
+const chatPath='/v1/chat/completions';
+const invalidChatBase=chatPath+'/chat/completions';
 const jobPath=/^\/acm\/v1\/jobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/cancel)?$/;
 const singletonHeaders=['host','authorization','origin','sec-fetch-site','content-length','transfer-encoding','content-encoding','content-type','idempotency-key'];
 const headers={
@@ -94,9 +96,30 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       const question=req.url.indexOf('?');
       const path=question<0?req.url:req.url.slice(0,question);
       const search=question<0?'':req.url.slice(question+1);
-      const personalChat=Boolean(personal&&mode==='read-only'&&path==='/v1/chat/completions'&&req.method==='POST');
+      const personalMode=Boolean(personal&&mode==='read-only');
+      if(personalMode&&path===invalidChatBase){
+        route=invalidChatBase;
+        const length=Number(req.headers['content-length']);
+        if(req.method==='POST'&&!expectContinue&&!req.headers['transfer-encoding']&&
+          Number.isSafeInteger(length)&&length>0&&length<=personalBodyLimit){
+          trustedRegistry();
+          token=authenticate(req.headers.authorization);
+          requireScope(token,'personal:run');
+          rateLimit('token:'+token.id,90);
+          if(active>=16) throw fail('BUSY');
+          counted=true;
+          active++;
+          // 讀完有界的固定長度傳輸再拒絕，避免 Windows 大檔上傳把診斷重置成斷線。
+          for await(const _chunk of req) { /* 只消耗傳輸，無解析、保存或派送。 */ }
+        }
+        throw fail('CHAT_BASE_URL');
+      }
+      const personalChat=personalMode&&path===chatPath;
+      if(personalChat){
+        route=chatPath;
+        requireMethod(req,res,'POST');
+      }
       const limit=personalChat?personalBodyLimit:bodyLimit;
-      if(personalChat) route=path;
       const transfer=req.headers['transfer-encoding']?.toLowerCase();
       const chunked=personalChat&&transfer==='chunked'&&req.headers['content-length']===undefined;
       if(transfer&&!chunked) throw fail(personalChat?'TRANSFER_ENCODING_UNSUPPORTED':'BODY_LIMIT',
@@ -280,7 +303,8 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       if (counted) active--;
       if (!delegated){
         // 審計保留固定路由模板與驗證結果，排除未驗證的請求欄位。
-        try {audit({at:new Date(now()).toISOString(),requestId:id,route,tokenId:token?.id??null,
+        try {audit({at:new Date(now()).toISOString(),requestId:id,route,method:['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(req.method)?req.method:'OTHER',
+          tokenId:token?.id??null,
           status,code,...(details?{details}:{}),durationMs:Math.max(0,Math.round(clock()-start))});} catch { /* 審計介面以外的錯誤不輸出請求資料。 */ }
       }
     }
