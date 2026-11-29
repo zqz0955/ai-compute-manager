@@ -17,9 +17,10 @@ export function modelAvailability(node,model,sample){
   if(node.models[model.name]!==model.digest) return {...prefixed,reason:'UPSTREAM_MODEL_CHANGED'};
   if(!model.capabilities?.includes('completion')||!model.size||!model.modelContext) return {...prefixed,reason:'MODEL_CHAT_UNVERIFIED'};
   if(!Number.isSafeInteger(sample?.availableKiB)) return {...prefixed,reason:'CAPACITY_UNKNOWN'};
-  const maxContext=contexts.findLast(context=>context<=Math.min(node.maxContext,model.modelContext)&&
-    memoryFloorKiB(model.size,context,node.memoryKiB)<=sample.availableKiB);
-  if(!maxContext) return {...prefixed,reason:'CAPACITY_UNAVAILABLE',
-    minimumKiB:memoryFloorKiB(model.size,contexts[0],node.memoryKiB)};
-  return {...prefixed,maxContext,maxOutput:node.maxOutput,eligible:true,reason:null};
+  const capacityEstimates=contexts.filter(context=>context<=Math.min(node.maxContext,model.modelContext))
+    .map(context=>({context,requiredKiB:memoryFloorKiB(model.size,context,node.memoryKiB)}));
+  const maxContext=capacityEstimates.findLast(item=>item.requiredKiB<=sample.availableKiB)?.context;
+  if(!maxContext) return {...prefixed,reason:'CAPACITY_UNAVAILABLE',capacityEstimates,
+    minimumKiB:capacityEstimates[0]?.requiredKiB??null};
+  return {...prefixed,maxContext,maxOutput:node.maxOutput,eligible:true,reason:null,capacityEstimates};
 }

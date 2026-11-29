@@ -25,6 +25,7 @@ const errors = {
   PERSONAL_RELAY_UNAVAILABLE:[503,'SSH 私人轉送無法建立或已中斷'],
   PERSONAL_RELAY_CLEANUP:[503,'SSH 私人轉送的暫存目錄待核對'],
   PERSONAL_SITE_UNAVAILABLE:[503,'個人設備設定未通過核對'],
+  LINUX_PERSONAL_CUTOVER_REQUIRED:[503,'Linux 控制器可監控設備，個人推論須完成原站點交接核對'],
   PERSONAL_PENDING_HOLD:[409,'上次個人工作終態待核對'],
   PERSONAL_INTERRUPTED:[503,'個人工作中途結束，需核對設備'],
   PERSONAL_STORAGE_INVALID:[503,'個人工作資料未通過核對'],

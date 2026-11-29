@@ -10,7 +10,7 @@
 <body>
   <a class="skip" href="#workspace">跳至工作區</a>
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>2.0.0-rc.3</small></div></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>2.0.0-rc.4</small></div></div>
     <nav aria-label="工作區">
       <button class="nav current" data-page="overview" aria-current="page">設備總覽</button>
       <button class="nav" data-page="monitor">即時監控</button>
@@ -32,7 +32,7 @@
     <header class="topbar"><span>本機工作區</span><span class="connection" id="connection">待登入</span></header>
     <section id="login" class="login panel" aria-labelledby="login-title">
       <h1 id="login-title">開啟工作區</h1>
-      <p>從桌面「取得 ACM V2.0 登入憑證」複製後貼在這裡。</p>
+      <p>請貼上控制器的工作區登入憑證。Windows 可從桌面「取得 ACM V2.0 登入憑證」複製，Linux 由管理員在私有終端簽發。</p>
       <form id="login-form" method="post" autocomplete="off">
         <label for="access-token">存取憑證</label>
         <input id="access-token" type="password" spellcheck="false" autocomplete="off" required>
@@ -91,7 +91,7 @@
                 <label>上下文<select id="model-context"><option value="4096">4,096 tokens</option></select></label>
                 <label>溫度<input id="temperature" type="number" min="0" max="1" step="0.1" value="0.2"></label>
                 <label>Top-p<input id="top-p" type="number" min="0.05" max="1" step="0.05" value="0.9"></label>
-                <label>輸出 token 上限<input id="max-tokens" type="number" min="1" max="1024" value="512"></label>
+                <label>輸出 token 上限<input id="max-tokens" type="number" min="1" max="1024" value="512" placeholder="自動"></label>
               </div>
             </details>
             <button id="cancel-job" type="button" hidden disabled>取消輸出</button>
@@ -172,6 +172,11 @@
           <ol><li>保持 ACM 控制器在線，從 Windows 桌面開啟「私人 SSH 轉送」並取得 Unix socket 路徑。</li>
             <li>在能透過私人網路登入該 Jetson 的電腦，執行 <code>ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8793:SOCKET user@jetson</code>，代入實際 socket 與受信主機。</li>
             <li>在該電腦使用同一 Base URL 與獨立 API Key。先測連線，再執行模型請求。轉送與客戶端 SSH 視窗皆需保持開啟。</li></ol>
+          <details><summary>Linux 控制器</summary>
+            <p>由可信私人網路使用已驗證的 SSH 主機別名。</p>
+            <pre><code>ssh -N -T -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8793:127.0.0.1:8793 acm-controller</code></pre>
+            <p>Linux 推論在站點交接通過前維持暫停。相同 Base URL 可用於檢查連線與憑證。</p>
+          </details>
         </section>
       </section>
       <section id="settings-page" class="page" hidden aria-labelledby="settings-title">
@@ -179,7 +184,7 @@
         <div class="panel service-panel">
           <h2>工作區與初次設定</h2>
           <p id="settings-site" class="muted"></p>
-          <p>使用桌面入口取得或更新工作區登入憑證。新的設備站點須由管理員核對 SSH、模型及資源基線。</p>
+          <p>使用桌面入口或控制器維護指令更新工作區登入憑證。設備接入由管理員核對 SSH、模型及資源基線。</p>
           <a class="secondary-link" href="/management#setup">登錄唯讀監控來源</a>
         </div>
         <div class="panel service-panel">
@@ -190,8 +195,9 @@
         </div>
         <div class="panel service-panel">
           <h2>本機維護</h2>
-          <p class="muted">從桌面 AI Compute Manager 候選維護入口執行備份、升級或回復。</p>
-          <button id="stop" type="button">正常停止服務</button>
+          <p class="muted">從 Windows 桌面維護入口或 Linux 控制器私有終端執行備份、升級或回復。</p>
+          <p id="host-stop" class="muted" hidden>由控制器主機執行正常停止。</p>
+          <button id="stop" type="button" hidden>正常停止服務</button>
         </div>
       </section>
     </div>

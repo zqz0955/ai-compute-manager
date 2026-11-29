@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createWorkspaceFixture } from '../tools/fixtures/workspace-fixture.mjs';
 import { acquireInstallationLock, assertPinned, assertPrivateInstallation, createPrivateRoot, installationStorageScope, pinPath } from '../tools/lock.mjs';
+import { openPersonalStore } from '../src/personal-store.mjs';
 
 const cli = fileURLToPath(new URL('../tools/rc.mjs', import.meta.url));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -59,6 +60,41 @@ test('Windows 本機監控安裝旗標寫入明確設定，其他平台拒絕配
   assert.equal(command('setup', path, '--monitor-local').mode, 'read-only');
   await recordDirectories(fixture, path, join(path, 'data'));
   assert.deepEqual(JSON.parse(readFileSync(join(path, 'config.json'), 'utf8')).monitoring, { windowsLocal: true });
+});
+
+test('Linux 冷還原保留工作區資料並撤銷來源憑證', {skip:process.platform!=='linux'}, async t=>{
+  const databases=['personal.sqlite','personal.sqlite-wal','personal.sqlite-shm','personal.sqlite-journal'];
+  const data=databases.map(name=>join('data',name));
+  const layout={
+    source:['config.json','tokens.json','install-manifest.json',...data],
+    backup:['config.json','tokens.json','backup-manifest.json',...data],
+    restored:['config.json','tokens.json','install-manifest.json',...data]
+  };
+  const fixture=await createWorkspaceFixture('jcm-portable-',Object.entries(layout)
+    .flatMap(([folder,files])=>files.map(name=>join(folder,name))));
+  t.after(()=>fixture.clean());
+  const [source,backup,restored]=Object.keys(layout).map(name=>join(fixture.root,name));
+  command('setup',source,'--personal');
+  await recordDirectories(fixture,source,join(source,'data'));
+  const path=join(source,'config.json');
+  const config=JSON.parse(readFileSync(path,'utf8'));
+  writeFileSync(path,JSON.stringify({...config,monitoring:{windowsLocal:true}}));
+  command('token','issue',source,'workspace-owner','personal:read,personal:stop');
+  const initial=openPersonalStore(join(source,'data'));
+  const thread=initial.createThread('Portable fixture');
+  initial.close();
+  const saved=command('backup',source,backup);
+  await recordDirectories(fixture,backup,join(backup,'data'));
+  const result=command('restore',backup,restored,'--linux-personal');
+  await recordDirectories(fixture,restored,join(restored,'data'));
+  assert.equal(result.windowsMonitorRemoved,true);
+  assert.deepEqual(result.sqlite,saved.sqlite);
+  assert.deepEqual(JSON.parse(readFileSync(join(restored,'config.json'),'utf8')),config);
+  assert.deepEqual(JSON.parse(readFileSync(join(restored,'tokens.json'),'utf8')),
+    {version:1,tokens:[],revokedIds:['workspace-owner']});
+  const copy=openPersonalStore(join(restored,'data'));
+  try { assert.deepEqual(copy.threads().map(row=>({...row})),[thread]); }
+  finally { copy.close(); }
 });
 
 test('相同安裝同時只能持有一把離線維護鎖', async t => {

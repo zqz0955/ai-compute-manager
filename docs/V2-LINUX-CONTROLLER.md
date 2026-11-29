@@ -1,0 +1,58 @@
+# ACM V2.0 Linux ARM64 控制器
+
+RC4 可用原生 Node.js 24.22.3 執行個人工作區、讀取已釘選的 Jetson 資源與 Ollama 清單，以及還原跨平台離線備份。建議先在 Orin NX 16 GB 驗證控制器容量，Nano A 可保留給推論。參考服務在 root 擁有的程式目錄下，以獨立非 root 帳號執行，狀態目錄權限為 0700。安裝系統單元及配置 SSH 帳號屬部署操作。
+
+## 初始設定、登入與設備接入
+
+1. 核對 ACM 安裝 TAR 與 Node Linux ARM64 發行檔的 SHA-256。把它們解壓至不同的程式目錄，在可信控制器帳號下執行。
+2. 用新路徑安裝，或依下方程序還原。維護指令會核對擁有者、目錄權限、安裝身分、鎖與 SQLite。
+3. 在私有終端執行憑證命令。工作區使用管理憑證登入，API 中心再簽發有獨立名稱、效期與範圍的推論 Key。協力客戶端只取得 API Key。
+
+```sh
+umask 077
+node tools/rc.mjs setup "$HOME/acm-install" --personal
+node tools/rc.mjs token issue "$HOME/acm-install" workspace-owner \
+  manage:read,personal:read,personal:run,personal:stop 720
+sh start.sh "$HOME/acm-install/config.json"
+```
+
+完成 SSH 受信接入後，將私有清單建於服務帳號專屬的 0700 目錄，檔案採 0600。先透過已驗證的管理通道比對遠端主機公鑰；取得信任後才填入清單。使用專用 SSH 身分與別名，避免與其他服務共用私鑰。
+
+| Linux site v2 欄位 | 內容 |
+|---|---|
+| `version`, `sshSha256` | 版本為 `2`，SSH 摘要為 `sha256sum /usr/bin/ssh` 核對後的十六進位值 |
+| `knownHosts`, `knownSha256`, `key` | 已驗證的 known_hosts 絕對路徑、摘要及專用私鑰絕對路徑 |
+| `nodes` | 1～8 筆設備。每筆包含 `id`、`name`、私有 IPv4 `ip`、`user`、`ollamaHost`、`memoryKiB` 和 `models` |
+| `ollamaHost`, `models` | 優先使用遠端設備 loopback `127.0.0.1`。模型對照表可用空物件開啟唯讀盤點 |
+
+```sh
+node tools/controller-linux.mjs check-site "$HOME/acm-site/site.json"
+sh start.sh "$HOME/acm-install/config.json" "$HOME/acm-site/site.json"
+```
+
+前檢回報連線與採樣狀態。SSH 或 Ollama 斷線期間，日常頁面保留最後採樣時間並標記過期。換 SSH 執行檔、主機金鑰或站點設定後，先重新核對信任。Linux 站點回報 `LINUX_PERSONAL_CUTOVER_REQUIRED`，待原控制器派送權、正式資源狀態、未完成的資源保留和同機服務衝突完成交接才可接管推論。
+
+## 私人連線、啟停與回復
+
+在有核對過的 SSH 路徑上，由筆電或 API 客戶端建立 local forward。手機需支援本機轉送的 SSH 客戶端，並在實際外部網路驗證。跟原工作區一樣使用固定 loopback Base URL。
+
+```sh
+ssh -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+  -o StrictHostKeyChecking=yes -L 127.0.0.1:8793:127.0.0.1:8793 acm-controller
+```
+
+瀏覽器開啟 `http://127.0.0.1:8793/personal`，API Base URL 為 `http://127.0.0.1:8793/v1`。在路由器及私人網路守住 ACM、Ollama 的原始監聽埠。已核准的系統安裝可使用 [systemd 服務範本](../tools/linux/acm-controller.service)。在安裝前驗證固定 runtime 與原始碼、預備專用 UID、確認私有資料與站點檔的擁有者；日常用 `systemctl status acm-controller`、`journalctl -u acm-controller`、`systemctl stop acm-controller` 與 `systemctl start acm-controller`。
+
+正常停止等工作提交終態後關閉 HTTP。異常退出留下鎖時，先執行 `node tools/rc.mjs lock-status <install>`。只在回報 `OWNER_EXITED_BACKUP_REQUIRED` 時使用回傳的 SHA-256 執行 `node tools/rc.mjs recover-lock <install> <sha256> <new-backup>`，並保留產生的封存。PID 仍在或狀態不明時維持鎖。
+
+跨主機移轉要先正常停止來源，再使用來源版本的 `node tools/rc.mjs backup <install> <new-backup>`。以可信私有管道傳入完整備份，限制為控制器帳號讀取。在 Linux 執行 `node tools/rc.mjs restore <backup> <new-install> --linux-personal`。新槽保留 SQLite、Windows 歷史資料與 Key 用量，移除 Windows 即時採樣旗標。各類舊憑證在 Linux 槽已撤銷，登入與 API 都從新槽重新核發。原槽、備份與程式保留供回滾。源與目的資料分歧時，保留新寫入並先另存新備份。
+
+## English quick reference
+
+Use Node.js 24.22.3 for Linux ARM64, a protected installation directory, and private settings. Create a slot with `node tools/rc.mjs setup <new-dir> --personal`. Issue an owner token in a private terminal with `token issue <dir> <id> manage:read,personal:read,personal:run,personal:stop 720`. Sign in once and issue separate scoped inference keys in API Management.
+
+Pin the OpenSSH executable and verified known-hosts file by SHA-256. Keep the site file and private key in owner-only directories. The v2 site table above lists the required fields. Run `node tools/controller-linux.mjs check-site <absolute-site>` and start with `sh start.sh <absolute-config> <absolute-site>`. Omit the site for a standalone workspace. A Linux site can observe devices and installed models. It reports `LINUX_PERSONAL_CUTOVER_REQUIRED` while dispatch authority and cleanup ownership remain on the original controller.
+
+Forward local TCP port 8793 over verified SSH as shown above. Then use `http://127.0.0.1:8793/personal` and `http://127.0.0.1:8793/v1`. Keep application and Ollama listeners private. Offsite and phone use each require acceptance. Install the systemd unit only as an authorized deployment with a dedicated service identity and pinned code and runtime.
+
+Use the offline `backup` command on the stopped source and transfer the full directory privately. Run `restore <backup> <new-install> --linux-personal` on Linux. This preserves SQLite and key usage metadata, drops Windows-only sampling, and revokes imported credentials in the copy. Issue fresh credentials from the new slot. Keep the source and backup for rollback. Use `lock-status` and the explicit, archival `recover-lock` command to recover an exited owner.

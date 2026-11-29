@@ -45,7 +45,7 @@ function members() {
       const member = relative ? relative + '/' + name : name;
       if (entry.isDirectory() && (relative || folders.has(name))) {
         walk(member);
-      } else if (entry.isFile() && (files.has(member) || publicSuffix.test(name) || previewFiles.has(member) || member === work + '/.gitkeep')) {
+      } else if (entry.isFile() && (files.has(member) || publicSuffix.test(name) || previewFiles.has(member) || member === 'tools/linux/acm-controller.service' || member === work + '/.gitkeep')) {
         paths.push(member);
       } else {
         throw new Error('PRIVATE_OR_UNSUPPORTED_SOURCE_ENTRY');

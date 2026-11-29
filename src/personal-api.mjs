@@ -72,7 +72,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
     }
     if(path==='/acm/v2/devices'){
       get('personal:read');
-      return json(200,{devices:await (backend.resources?.()??backend.devices()),siteConfigured:backend!==emptyBackend,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
+      return json(200,{devices:await (backend.resources?.()??backend.devices()),siteConfigured:backend.siteConfigured??(backend!==emptyBackend),
+        browserStopAvailable:!!requestStop,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
         hold:backend.hold?.()??null,
         controlled:{status:'HOLD',reason:'H3 / H4 / H5 / CLEANUP'},
         modelChanges:{status:'READ_ONLY',reason:'共用 Ollama 模型庫。新增與移除須於設備維護時核對。'}});
@@ -188,6 +189,11 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
     const [requestedDevice,model,...extra]=thread?[body.device,body.model]:body.model.split('/');
     if(extra.length||typeof requestedDevice!=='string'||!devicePattern.test(requestedDevice)||
       typeof model!=='string'||!modelPattern.test(model)) throw fail('MODEL_UNAVAILABLE');
+    if(thread){
+      if(!store.hasThread(thread)) throw fail('NOT_FOUND');
+      if(!text(body.content,8192)) throw fail('BAD_REQUEST');
+    }
+    const messages=thread?[{role:'user',content:body.content}]:submitted;
     const held=backend.hold?.();
     if(held) throw fail(held);
     const devices=await backend.devices();
@@ -195,21 +201,19 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
     recheck();
     const {device,row,context,maxTokens,processor}=placePersonal({
       device:requestedDevice,model,processor:requestedProcessor,context:body.context,maxTokens:requestedTokens,
+      inputTokens:contextCost(messages),
       devices,active:[...active.values()].map(entry=>entry.activity),limit,
       history:requestedDevice==='auto'?store.tasks():[]
     });
     const parameters={context,maxTokens,temperature,topP,processor};
-    let messages,contextTurns=0;
+    let contextTurns=0;
     if(thread){
-      if(!store.hasThread(thread)) throw fail('NOT_FOUND');
-      if(!text(body.content,8192)) throw fail('BAD_REQUEST');
-      messages=[{role:'user',content:body.content}];
       const prior=store.prior(thread);
       while(prior.length&&contextCost([...prior.slice(-2),...messages])+maxTokens<=context){
         messages.unshift(...prior.splice(-2));
         contextTurns++;
       }
-    }else messages=submitted;
+    }
     const estimatedInputTokens=contextCost(messages);
     if(estimatedInputTokens+maxTokens>context) throw fail('CONTEXT_LIMIT',{reason:'utf8_context_estimate',
       estimatedInputTokens,contextTokens:context,requestedOutputTokens:maxTokens,availableInputTokens:context-maxTokens});
@@ -228,6 +232,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
       res.setHeader('X-ACM-Job-Id',job.id);
       res.setHeader('X-ACM-Context-Turns',String(contextTurns));
       res.setHeader('X-ACM-Context',String(context));
+      res.setHeader('X-ACM-Max-Tokens',String(maxTokens));
       const sse=stream?createCompletionStream(res,job,'chat',includeUsage,2*1024*1024):null;
       if(sse) setStream(sse);
       let canSend=true, result;

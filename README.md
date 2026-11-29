@@ -1,4 +1,4 @@
-# AI Compute Manager v2.0.0-rc.2
+# AI Compute Manager v2.0.0-rc.4
 
 ACM 在 Windows 上提供私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
 
@@ -24,6 +24,6 @@ $node = (Get-Command node).Source
 - [安全政策](SECURITY.md) · [授權與第三方元件](docs/LICENSE-REVIEW.md) · [版本紀錄](CHANGELOG.md)
 - [English](README.en.md)
 
-私人 SSH 轉送需要 Windows 控制器在線。外網與手機未驗收。共用模型庫的下載與刪除須由設備管理員另行核准。受控派送與 GPU 硬性隔離的 H3、H4、H5、CLEANUP 資格各自維持守門。
+Windows 仍承接現有站點的已合格推論。Linux ARM64 候選支援工作區、唯讀設備接入及冷還原。Linux 推論交接、外網與手機尚待驗收。共用模型庫變更與 H3、H4、H5、CLEANUP 依各自守門處理。[Linux 控制器操作與回復](docs/V2-LINUX-CONTROLLER.md)
 
 ACM 專案原創且可授權的檔案採 [Apache-2.0](LICENSE)。安裝檔不含 Node.js、Ollama、模型及私人站點資料。

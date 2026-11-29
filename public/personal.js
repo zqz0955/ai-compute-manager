@@ -14,6 +14,7 @@ const pageButtons=[...document.querySelectorAll('[data-page]')];
 const states={SUCCEEDED:'完成',FAILED:'失敗',HOLD:'待核對',RUNNING:'執行中'};
 const errorNames={
   PERSONAL_SITE_UNAVAILABLE:'個人設備設定尚未就緒。',
+  LINUX_PERSONAL_CUTOVER_REQUIRED:'Linux 控制器可讀取設備，個人推論須完成原站點交接。',
   PERSONAL_PENDING_HOLD:'先前工作需要核對，後續推論暫停。',
   FORMAL_STATE_NEEDS_CHECK:'有可能使用同一資源的服務，個人推論暫停。',
   FORMAL_STATE_CHANGED:'正式工作資料已變更，個人推論暫停。',
@@ -137,8 +138,9 @@ function modelParameters(){
   const gpu=processor.value==='gpu'?selected?.gpu:null;
   const previous=context.value,max=gpu?.maxContext??selected?.maxContext??0;
   const allowed=[2048,4096,8192].filter(value=>value<=max);
-  context.replaceChildren(...allowed.map(value=>new Option(value.toLocaleString()+' tokens',value)));
-  if(allowed.includes(Number(previous))) context.value=previous;
+  context.replaceChildren(...(allowed.length?[new Option('自動','auto')]:[]),
+    ...allowed.map(value=>new Option(value.toLocaleString()+' tokens',value)));
+  if(previous==='auto'||allowed.includes(Number(previous))) context.value=previous;
   else context.value=String(Math.min(4096,max));
   context.disabled=!allowed.length;
   output.max=String(gpu?.maxOutput??selected?.maxOutput??512);
@@ -154,7 +156,7 @@ function renderModel(){
   modelParameters();
 }
 
-const sourceName=source=>({PINNED_SSH:'受信 SSH',WINDOWS_LOCAL:'Windows 本機',JETSON_AGENT:'Jetson Agent',
+const sourceName=source=>({PINNED_SSH:'受信 SSH',WINDOWS_LOCAL:'Windows 本機',LINUX_LOCAL:'Linux 控制器',JETSON_AGENT:'Jetson Agent',
   V06_V07_BRIDGE:'既有監控轉接'})[source]??'未知';
 const visible=name=>!el(name+'-page').hidden;
 function deviceOptions(id,list,emptyLabel){
@@ -205,6 +207,8 @@ function renderDevices(){
       row.append(node('small',[entry.eligible?(entry.gpu?.available?'CPU / GPU · 上下文 ':'CPU · 上下文 ')+entry.maxContext+' · 輸出 '+entry.maxOutput:
         stateText(entry.reason??'未開放'),gib(entry.size)].join(' · ')));
       if(entry.minimumKiB) row.append(node('small','目前至少需 '+gib(entry.minimumKiB*1024)+' 可用記憶體'));
+      if(entry.capacityEstimates?.length) row.append(node('small','CPU 容量估算 · '+entry.capacityEstimates
+        .map(item=>item.context.toLocaleString()+' tokens '+gib(item.requiredKiB*1024)).join(' · ')));
       if(entry.details?.length) row.append(node('small',entry.details.join(' · ')));
       if(entry.digest) row.append(node('small',entry.digest));
       models.append(row);
@@ -264,7 +268,9 @@ async function refreshDevices(){
     const online=nodes.filter(row=>row.status==='ONLINE'&&Date.now()-(row.sampledAt??0)<=15000).length;
     const active=state.concurrency?.active??0;
     el('monitor-status').textContent=active+' 份個人工作執行中';
-    el('settings-site').textContent=state.siteConfigured?'已載入私有運算站點。':'先完成設備站點設定，Windows 本機監控可先使用。';
+    el('settings-site').textContent=state.siteConfigured?'已載入私有運算站點。':'完成設備站點設定後，即可在此查看連線狀態。';
+    el('stop').hidden=!state.browserStopAvailable;
+    el('host-stop').hidden=state.browserStopAvailable;
     el('overview-status').replaceChildren(...[
       ['設備採樣有效',online+' / '+nodes.length],
       ['個人工作',active+' / '+(state.concurrency?.limit??1)],
@@ -464,8 +470,11 @@ el('composer').addEventListener('submit',async event=>{
   if(el('send').disabled) return;
   const content=el('prompt').value.trim();
   if(!content) return;
+  const selectedContext=el('model-context').value,output=el('max-tokens').valueAsNumber;
   const selection={device:device.value,model:model.value,content,temperature:el('temperature').valueAsNumber,
-    processor:processor.value,context:Number(el('model-context').value),top_p:el('top-p').valueAsNumber,max_tokens:el('max-tokens').valueAsNumber};
+    processor:processor.value,top_p:el('top-p').valueAsNumber,
+    ...(selectedContext==='auto'?{}:{context:Number(selectedContext)}),
+    ...(Number.isNaN(output)?{}:{max_tokens:output})};
   busy=true;chatJob=null;controls();notice('');
   try{
     if(!thread){

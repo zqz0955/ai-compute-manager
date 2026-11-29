@@ -1,0 +1,35 @@
+[Unit]
+Description=AI Compute Manager resident controller
+After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=acm-controller
+Group=acm-controller
+StateDirectory=acm-controller
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/acm-controller/runtime/bin/node /opt/acm-controller/current/server.mjs --config /var/lib/acm-controller/install/config.json --site /var/lib/acm-controller/site/site.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=335s
+KillMode=mixed
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+TasksMax=64
+MemoryHigh=384M
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

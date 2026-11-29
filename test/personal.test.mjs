@@ -101,6 +101,20 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   const refused=await request('/v1/chat/completions','w',{model:'nx/demo:2b',processor:'gpu',
     context:8192,max_tokens:512,messages:[{role:'user',content:'測試'}]});
   assert.equal(refused.status,409);
+  const dynamic=await request('/v1/chat/completions','w',{model:'nx/demo:2b',
+    messages:[{role:'user',content:'a'.repeat(4200)}]});
+  assert.equal(dynamic.status,200);
+  assert.equal(dynamic.headers.get('x-acm-context'),'8192');
+  assert.equal(dynamic.headers.get('x-acm-max-tokens'),'512');
+  const automaticallyBounded=await request('/v1/chat/completions','w',{model:'nx/demo:2b',
+    messages:[{role:'user',content:'a'.repeat(7900)}]});
+  assert.equal(automaticallyBounded.status,200);
+  assert.equal(automaticallyBounded.headers.get('x-acm-max-tokens'),'100');
+  const mustRetain=await request('/v1/chat/completions','w',{model:'nx/demo:2b',max_tokens:512,
+    messages:[{role:'user',content:'a'.repeat(7900)}]});
+  assert.equal(mustRetain.status,400);
+  assert.equal((await mustRetain.json()).error.details.requestedOutputTokens,512);
+
   for(let i=0;i<19;i++){
     const result=await request(path,'u',{device:'nx',model:'demo:2b',content:'next '+i,stream:false});
     assert.equal(result.status,200);

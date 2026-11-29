@@ -1,4 +1,4 @@
-# AI Compute Manager v2.0.0-rc.2
+# AI Compute Manager v2.0.0-rc.4
 
 ACM is a private AI workspace for Windows with Windows and Jetson resource observations, multi-turn Ollama chat, and a scoped OpenAI-compatible API. The management dashboard also supports signed telemetry and simulated durable jobs.
 
@@ -25,7 +25,7 @@ $node = (Get-Command node).Source
 - The personal API supports `GET /v1/models` and `POST /v1/chat/completions` for text-based JSON and SSE clients. Use a listed `device/model` or `auto/model` ID. The response identifies the actual node and processor. A dedicated API bearer has the `personal:run` scope.
 - Once dispatched, cancellation stops delivery and waits for terminal cleanup. Ambiguous resource state keeps the persistent reservation. The personal paths do not grant H3/H4/H5 or CLEANUP qualifications.
 - Inference loads model weights on demand and normally releases residency after the request. Shared-library download and deletion require authorized device maintenance. Intel GPU inference and Nano A GPU are outside the supported profiles.
-- Private SSH forwarding requires the Windows controller to stay online. External-network and mobile use require separate validation. The ACM and Ollama ports should remain private.
+- Existing inference still uses the Windows controller. The Linux ARM64 candidate provides the workspace, read-only device access, and cold restore. Inference cutover, offsite access, and mobile access require separate acceptance. [Linux controller operations and recovery](docs/V2-LINUX-CONTROLLER.md)
 - The maintenance tool supports cold backup and restore. Code-only updates between compatible versions retain the current slot and credentials. Keep the previous source and a verified backup for rollback.
 
 [Operator guide](docs/V2-OPERATIONS.md) · [OpenAPI](docs/openapi.json) · [Architecture](docs/ARCHITECTURE.md) · [Compatibility matrix](docs/COMPATIBILITY.md) · [Security policy](SECURITY.md) · [繁體中文](README.md)

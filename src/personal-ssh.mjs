@@ -13,7 +13,7 @@ import {contexts,maximumOutput,memoryFloorKiB,modelAvailability} from './persona
 const sha=/^[0-9a-f]{64}$/;
 const modelName=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const stateFiles=['workbench-v04.sqlite','workbench-v04.sqlite-wal','nodes-v0.2.json'];
-const sshExe='C:/Windows/System32/OpenSSH/ssh.exe';
+const sshExe=process.platform==='win32'?'C:/Windows/System32/OpenSSH/ssh.exe':'/usr/bin/ssh';
 const curl="curl -q --noproxy '*' --silent --show-error --fail ";
 const maximum=2*1024*1024;
 export const nxGpuModel='qwen3.5:2b-q4_K_M';
@@ -26,27 +26,30 @@ function privateAddress(ip){
   return isIPv4(ip)&&/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
 }
 
-function profile(value){
-  if(!hasKeys(value,['version','sshSha256','knownHosts','knownSha256','key','managed','baseline','legacyConfig','pending','nodes','parallel'])||
-    (value.parallel!==undefined&&value.parallel!==2)||value.version!==1||!sha.test(value.sshSha256??'')||!sha.test(value.knownSha256??'')||
-    !hasKeys(value.baseline,stateFiles)||stateFiles.some(name=>!sha.test(value.baseline[name]??''))||
+function profile(value,observeOnly){
+  const common=['version','sshSha256','knownHosts','knownSha256','key','nodes'];
+  const live=['managed','baseline','legacyConfig','pending','parallel'];
+  if(!hasKeys(value,observeOnly?common:[...common,...live])||
+    (value.parallel!==undefined&&value.parallel!==2)||value.version!==(observeOnly?2:1)||!sha.test(value.sshSha256??'')||!sha.test(value.knownSha256??'')||
+    (!observeOnly&&(!hasKeys(value.baseline,stateFiles)||stateFiles.some(name=>!sha.test(value.baseline[name]??''))))||
     !Array.isArray(value.nodes)||!value.nodes.length||value.nodes.length>8||
     (value.parallel===2&&value.nodes.length!==2)) throw fail('PERSONAL_SITE_UNAVAILABLE');
-  for(const field of ['knownHosts','key','managed','legacyConfig','pending']) value[field]=absoluteLocalPath(value[field]);
-  if(basename(value.pending)!=='pending.json') throw fail('PERSONAL_SITE_UNAVAILABLE');
+  const paths=observeOnly?['knownHosts','key']:['knownHosts','key','managed','legacyConfig','pending'];
+  for(const field of paths) value[field]=absoluteLocalPath(value[field]);
+  if(!observeOnly&&basename(value.pending)!=='pending.json') throw fail('PERSONAL_SITE_UNAVAILABLE');
   const nodes=new Map();
   const addresses=new Set();
   const machineIds=new Set();
   for(const node of value.nodes){
     if(!hasKeys(node,['id','name','ip','user','ollamaHost','memoryKiB','models','maxContext','maxOutput','gpu','machineSha256'])||
-      !/^[a-z][a-z0-9-]{0,23}$/.test(node.id??'')||nodes.has(node.id)||['windows-local','auto'].includes(node.id)||
+      !/^[a-z][a-z0-9-]{0,23}$/.test(node.id??'')||nodes.has(node.id)||['windows-local','controller-local','auto'].includes(node.id)||
       typeof node.name!=='string'||!node.name.trim()||node.name.length>60||
       !privateAddress(node.ip)||addresses.has(node.ip)||!/^[a-z_][a-z0-9_-]{0,31}$/.test(node.user??'')||
       ![node.ip,'127.0.0.1'].includes(node.ollamaHost)||
       !Number.isSafeInteger(node.memoryKiB)||node.memoryKiB<4194304||node.memoryKiB>67108864||
       (value.parallel===2&&(!sha.test(node.machineSha256??'')||machineIds.has(node.machineSha256)))||
       ('machineSha256' in node&&(typeof node.machineSha256!=='string'||!sha.test(node.machineSha256)))||
-      ('gpu' in node&&(node.id!=='nx'||node.ollamaHost!=='127.0.0.1'||node.gpu!==true))||
+      ('gpu' in node&&(observeOnly||node.id!=='nx'||node.ollamaHost!=='127.0.0.1'||node.gpu!==true))||
       ('maxContext' in node&&!contexts.includes(node.maxContext))||
       ('maxOutput' in node&&(!Number.isSafeInteger(node.maxOutput)||node.maxOutput<1||node.maxOutput>maximumOutput))||
       !node.models||typeof node.models!=='object'||Array.isArray(node.models)||
@@ -117,18 +120,23 @@ const portOccupied=port=>new Promise((resolve,reject)=>{
 });
 
 export function openSshBackend(sitePath){
-  if(process.platform!=='win32') throw fail('PERSONAL_SITE_UNAVAILABLE');
+  const observeOnly=process.platform==='linux';
+  if(!observeOnly&&process.platform!=='win32') throw fail('PERSONAL_SITE_UNAVAILABLE');
   const site=readJson(sitePath);
   assertPrivateInstallation(dirname(site.pin.path),[site.pin.path]);
-  const config=profile(site.value);
-  const pendingRoot=pinPath(dirname(config.pending),'directory');
-  assertPrivateInstallation(pendingRoot.path);
+  const config=profile(site.value,observeOnly);
   const key=pinPath(config.key,'file');
-  const managed=pinPath(config.managed,'directory');
-  const legacy=pinPath(config.legacyConfig,'file');
-
-  const reservations=createPersonalReservations({path:config.pending,root:pendingRoot,limit:config.parallel??1,nodes:[...config.nodes.keys()]});
-  const {hold}=reservations;
+  let reservations,managed,legacy;
+  if(observeOnly){
+    for(const path of [config.key,config.knownHosts]) assertPrivateInstallation(dirname(path),[path]);
+  }else{
+    const pendingRoot=pinPath(dirname(config.pending),'directory');
+    assertPrivateInstallation(pendingRoot.path);
+    managed=pinPath(config.managed,'directory');
+    legacy=pinPath(config.legacyConfig,'file');
+    reservations=createPersonalReservations({path:config.pending,root:pendingRoot,limit:config.parallel??1,nodes:[...config.nodes.keys()]});
+  }
+  const hold=()=>observeOnly?'LINUX_PERSONAL_CUTOVER_REQUIRED':reservations.hold();
   async function managedGate(){
     assertPinned(managed);
     if((await Promise.all([8765,8792,8875,8897].map(portOccupied))).some(Boolean)) throw fail('FORMAL_STATE_NEEDS_CHECK');
@@ -140,12 +148,17 @@ export function openSshBackend(sitePath){
     if(readJson(legacy.path).value.mode!=='read-only') throw fail('FORMAL_STATE_NEEDS_CHECK');
   }
 
-  function sshArgs(node,forward=[]){
+  function checkTrust(){
     if(digest(readFileSync(sshExe))!==config.sshSha256||
       snapshotFile(config.knownHosts,1048576).sha256!==config.knownSha256||
       readJson(site.pin.path).sha256!==site.sha256) throw fail('SSH_TRUST_CHANGED');
     assertPinned(site.pin);
     assertPinned(key);
+  }
+  if(observeOnly) checkTrust();
+
+  function sshArgs(node,forward=[]){
+    checkTrust();
     return ['-F','none','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','IdentityAgent=none',
       '-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+config.knownHosts,'-o','GlobalKnownHostsFile=none',
       '-o','ConnectTimeout=5','-o','ControlMaster=no','-o','ControlPath=none','-o','ForwardAgent=no',
@@ -212,14 +225,20 @@ export function openSshBackend(sitePath){
   }
 
   async function observe(node){
+    const previous=latest?.rows.find(row=>row.id===node.id);
     const [sample,models,resident]=await Promise.allSettled([
       run(node,sampleCommand).then(JSON.parse),modelRows(node,'tags'),modelRows(node,'ps')
     ]);
+    if(sample.status!=='fulfilled'&&previous?.sampledAt) return {...previous,status:'STALE',ollama:'UNKNOWN',resident:null,
+      modelDataStale:true,models:previous.models.map(row=>({...row,eligible:false,reason:'CAPACITY_UNKNOWN',gpu:null}))};
     return {id:node.id,label:node.name,source:'PINNED_SSH',sampledAt:sample.status==='fulfilled'?Date.now():null,
       status:sample.status==='fulfilled'?'ONLINE':'UNKNOWN',metrics:sample.value??null,
       ollama:models.status==='fulfilled'?'ONLINE':models.reason?.code??'OLLAMA_RESPONSE',
-      models:(models.value??[]).map(model=>{
+      modelDataStale:models.status!=='fulfilled',
+      models:(models.value??previous?.models??[]).map(model=>{
         const result=modelAvailability(node,model,sample.value);
+        if(models.status!=='fulfilled') return {...result,eligible:false,reason:'OLLAMA_OFFLINE',gpu:null};
+        if(observeOnly) return {...result,eligible:false,reason:'LINUX_PERSONAL_CUTOVER_REQUIRED'};
         if(!node.gpu||model.name!==nxGpuModel) return result;
         const available=result.eligible&&sample.value.availableKiB>=8*1024*1024;
         return {...result,gpu:{available,maxContext:4096,maxOutput:512,reason:available?null:'CAPACITY_UNAVAILABLE'}};
@@ -228,9 +247,9 @@ export function openSshBackend(sitePath){
 
   let latest,polling;
   async function devices(){
-    if(hold()) return (latest?.rows??[]).map(row=>({...row,status:'STALE'}));
+    if(reservations?.hold()) return (latest?.rows??[]).map(row=>({...row,status:'STALE'}));
     if(latest&&Date.now()-latest.at<5000) return latest.rows;
-    if(reservations.count) return latest?.rows??[];
+    if(reservations?.count) return latest?.rows??[];
     polling??=Promise.all([...config.nodes.values()].map(observe)).then(rows=>{
       latest={at:Date.now(),rows};
       return rows;
@@ -239,7 +258,7 @@ export function openSshBackend(sitePath){
   }
 
   async function resources(){
-    if(!reservations.count&&!hold()) return devices();
+    if(observeOnly||!reservations.count&&!hold()) return devices();
     // 工作中只取主機讀數，避開 Ollama 連線與正在核對的模型駐留。
     return Promise.all([...config.nodes.values()].map(async node=>{
       const previous=latest?.rows.find(row=>row.id===node.id);
@@ -252,6 +271,7 @@ export function openSshBackend(sitePath){
   }
 
   async function prepareGpuTrial(){
+    if(observeOnly) throw fail('GPU_OFFLOAD_UNVERIFIED');
     const node=config.nodes.get('nx');
     if(!node||node.ollamaHost!=='127.0.0.1'||hold()||reservations.count) throw fail('PERSONAL_PENDING_HOLD');
     await managedGate();
@@ -261,6 +281,7 @@ export function openSshBackend(sitePath){
 
   async function generate({device,model,messages,maxTokens,temperature,context,topP,digest:expectedDigest,
     processor='cpu',trial=false,signal},onChunk,onObservation){
+    if(observeOnly) throw fail('LINUX_PERSONAL_CUTOVER_REQUIRED');
     const node=config.nodes.get(device);
     if(!node) throw fail('MODEL_UNAVAILABLE');
     const gpu=processor==='gpu';
@@ -341,6 +362,7 @@ export function openSshBackend(sitePath){
   }
 
   async function relay(id,port,{signal,onReady}){
+    if(observeOnly) throw fail('PERSONAL_RELAY_UNAVAILABLE');
     const node=config.nodes.get(id);
     if(!node||port!==8793||signal.aborted) throw fail('PERSONAL_SITE_UNAVAILABLE');
     // 在 SSH 帳號專用的 0700 目錄建立 Unix socket，轉送不建立遠端 TCP 監聽。
@@ -392,5 +414,5 @@ export function openSshBackend(sitePath){
     }
   }
 
-  return {devices,resources,generate,hold,relay,prepareGpuTrial,maxParallel:reservations.limit};
+  return {devices,resources,generate,hold,relay,prepareGpuTrial,maxParallel:reservations?.limit??1};
 }

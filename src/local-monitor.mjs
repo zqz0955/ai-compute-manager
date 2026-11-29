@@ -1,5 +1,5 @@
 import {cpus,freemem,totalmem} from 'node:os';
-import {statfsSync} from 'node:fs';
+import {readFileSync,statfsSync} from 'node:fs';
 
 function ticks(cores) {
   if (!cores.length || cores.some(cpu=>Object.values(cpu.times).some(value=>!Number.isFinite(value)))) return null;
@@ -12,7 +12,14 @@ function bytes(value){
   return value>=0n&&value<=BigInt(Number.MAX_SAFE_INTEGER)?Number(value):null;
 }
 
-export function createLocalMonitor(dataDir,{readCpus=cpus,readMemory=()=>[totalmem(),freemem()],
+function linuxMemory(){
+  try {
+    const text=readFileSync('/proc/meminfo','utf8');
+    return ['MemTotal','MemAvailable'].map(key=>Number(new RegExp('^'+key+':\\s+(\\d+) kB','m').exec(text)?.[1])*1024);
+  } catch { return [null,null]; }
+}
+
+export function createLocalMonitor(dataDir,{linux=false,readCpus=cpus,readMemory=linux?linuxMemory:()=>[totalmem(),freemem()],
   readDisk=path=>statfsSync(path,{bigint:true}),now=Date.now}={}){
   let last=null;
   return function collect(){
@@ -34,8 +41,9 @@ export function createLocalMonitor(dataDir,{readCpus=cpus,readMemory=()=>[totalm
         diskUsedBytes=bytes(block*(disk.blocks-disk.bfree));
       }
     } catch { /* 無法查核的磁碟維持 UNKNOWN。 */ }
-    return {id:'windows-local',name:'Windows 本機',platform:'windows',status:'ONLINE',availability:'UNVERIFIED',
-      source:'WINDOWS_LOCAL',identityVerified:true,aliases:[],cpuCores:sample?.cores??null,gpuBytes:null,
+    return {id:linux?'controller-local':'windows-local',name:linux?'Linux 控制器':'Windows 本機',
+      platform:linux?'linux-'+process.arch:'windows',status:'ONLINE',availability:'UNVERIFIED',
+      source:linux?'LINUX_LOCAL':'WINDOWS_LOCAL',identityVerified:true,aliases:[],cpuCores:sample?.cores??null,gpuBytes:null,
       gpu:{state:'UNKNOWN'},ramBytes:validMemory?total:null,diskBytes,swapBytes:null,
       metrics:{sampledAt:now(),cpuPercent,gpuPercent:null,gpuUsedBytes:null,temperatureC:null,swapUsedBytes:null,
         ramUsedBytes:validMemory?total-free:null,diskUsedBytes},models:null,resident:null};

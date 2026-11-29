@@ -205,12 +205,19 @@ async function readBackup(input) {
   return { root, manifest, layout, config, tokens };
 }
 
-async function restore(input, output) {
+async function restore(input, output, {linuxPersonal=false}={}) {
   const target = newDestination(localTarget(input), output);
-  return restoreFrom(await readBackup(input), target);
+  const source=await readBackup(input);
+  if(!linuxPersonal) return restoreFrom(source,target);
+  if(process.platform!=='linux'||!source.config.value.personal||source.config.value.mode!=='read-only')
+    throw Error('LINUX_PERSONAL_RESTORE_REQUIRED');
+  const {monitoring,...config}=source.config.value;
+  const {windowsLocal,...portableMonitoring}=monitoring??{};
+  const portableConfig=validateConfig(Object.keys(portableMonitoring).length?{...config,monitoring:portableMonitoring}:config);
+  return {...await restoreFrom(source,target,portableConfig),windowsMonitorRemoved:windowsLocal===true};
 }
 
-async function restoreFrom(source, target) {
+async function restoreFrom(source, target, config=source.config.value) {
   const archived = source.tokens.value;
   const registry = validateTokens({ version: 1, tokens: [], revokedIds: [
     ...(archived.revokedIds ?? []), ...archived.tokens.map(row => row.id),
@@ -221,7 +228,7 @@ async function restoreFrom(source, target) {
   const expected = source.manifest.files.filter(entry => runtimeFile(entry.path));
   if (!sameJson(capture(source.root, files, root), expected) || !sameJson(capture(root, files), expected) ||
       !sameJson(await inspectDatabases(root, files), source.manifest.sqlite)) throw new Error('RESTORE_SNAPSHOT_CHANGED');
-  writeInstall(root, source.config.value, registry);
+  writeInstall(root, config, registry);
   return { status: 'RESTORED_OFFLINE', activeTokens: 0, fileCount: files.length, sqlite: source.manifest.sqlite,
     storagePolicy: installationStorageScope(root) };
 }
@@ -397,7 +404,7 @@ const usage = [
   'setup <new-dir> [--simulation|--personal] [--monitor-local]', 'doctor <dir>',
   'token issue <dir> <id> <scope[,scope...]> [ttl-hours]',
   'token rotate <dir> <id> [ttl-hours]', 'token revoke <dir> <id>',
-  'backup <dir> <new-backup-dir>', 'restore <backup-dir> <new-dir>',
+  'backup <dir> <new-backup-dir>', 'restore <backup-dir> <new-dir> [--linux-personal]',
   'upgrade <dir> <new-backup-dir> <new-install-dir>',
   'migration-check <dir>', 'personal-migrate <staged-dir>', 'rollback-check <dir> <backup-dir>',
   'rollback-stage <dir> <backup-dir> <new-dir>',
@@ -411,7 +418,8 @@ function main(args) {
   if (command === '--help' && args.length === 1) return { usage, paths: 'Absolute local paths only' };
   if (command === 'agent-plan' && args.length === 1) return agentPlan();
   if (command === 'setup' && args.length >= 2 && args.length <= 5) return setup(path, args.slice(2));
-  if (command === 'restore' && args.length === 3) return restore(path, option);
+  if (command === 'restore' && (args.length===3||args.length===4&&extra[0]==='--linux-personal'))
+    return restore(path,option,{linuxPersonal:args.length===4});
   if (command === 'upgrade' && args.length === 4) {
     return useInstallation(path, context => upgrade(context, option, extra[0]));
   }

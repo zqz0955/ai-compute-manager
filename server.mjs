@@ -28,10 +28,13 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
     clearInterval(timer);
     const ending=server?.listening?new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())):null;
     server?.closeIdleConnections();
-    const grace=setTimeout(()=>server?.closeAllConnections(),2000);
-    grace.unref();
+    let grace;
     try {
-      const results=await Promise.allSettled([ending,controller?.close(),personal?.close()]);
+      // 先停止受理並等個人工作提交終態，避免正常停止提前中斷結果串流。
+      const work=await Promise.allSettled([controller?.close(),personal?.close()]);
+      grace=setTimeout(()=>server?.closeAllConnections(),2000);
+      grace.unref();
+      const results=[...work,...await Promise.allSettled([ending])];
       const failure=results.find(result=>result.status==='rejected');
       if (failure) throw failure.reason;
       telemetry?.close();
@@ -47,9 +50,11 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
     telemetry=openTelemetry(dataDir);
 
     const observations=createObservationStore({sources:monitoring.sources,telemetry});
-    const localMonitor=monitoring.windowsLocal?createLocalMonitor(dataDir):null;
+    const linuxPersonal=process.platform==='linux'&&options.personal===true;
+    const localMonitor=linuxPersonal||monitoring.windowsLocal?createLocalMonitor(dataDir,{linux:linuxPersonal}):null;
     const scheduledIds=new Set(controller.nodes().map(node=>node.id.toLowerCase()));
-    const monitoredIds=[...(localMonitor?['windows-local']:[]),...observations.nodes().map(node=>node.id.toLowerCase())];
+    const monitoredIds=[...(localMonitor?[linuxPersonal?'controller-local':'windows-local']:[]),
+      ...observations.nodes().map(node=>node.id.toLowerCase())];
     if (monitoredIds.some(id=>scheduledIds.has(id))) throw Error('MONITORING_NODE_COLLISION');
     const managementIds=new Set([...scheduledIds,...monitoredIds]);
     const unclaimed=samples=>samples.filter(row=>!managementIds.has(row.id.toLowerCase()));
@@ -64,6 +69,7 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         catch(error){siteError=error.code??'PERSONAL_SITE_UNAVAILABLE';}
       }
       const backend={
+        siteConfigured:!!site,
         maxParallel:site?.maxParallel??1,
         devices:async()=>await site?.devices()??[],
         resources:async()=>{
@@ -84,30 +90,28 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
       observations:observedNodes,telemetryIngress:observations.ingest});
     server.listen({host:listeningHost,port,exclusive:true});
     await once(server,'listening');
-    if (mode==='simulation'||localMonitor||site){
-      function collect() {
-        if (localMonitor) observations.setLocal(localMonitor());
-        if (mode==='simulation') telemetry.record(controller.nodes());
-        if(site&&!sampling&&performance.now()>=nextPersonalSample){
-          nextPersonalSample=performance.now()+10_000;
-          sampling=site.resources().then(samples=>{
-            if(stop) return;
-            personalSamples=samples;
-            const history=unclaimed(samples);
-            if(history.length) telemetry.record(history.map(sshObservation));
-          }).catch(()=>{ /* 上一筆保留原始採樣時間，前端可見過期狀態。 */ })
-            .finally(()=>{sampling=null;});
-        }
+    function collect() {
+      if (localMonitor) observations.setLocal(localMonitor());
+      if (mode==='simulation') telemetry.record(controller.nodes());
+      if(site&&!sampling&&performance.now()>=nextPersonalSample){
+        nextPersonalSample=performance.now()+10_000;
+        sampling=site.resources().then(samples=>{
+          if(stop) return;
+          personalSamples=samples;
+          const history=unclaimed(samples).filter(row=>row.status==='ONLINE'&&Number.isSafeInteger(row.sampledAt));
+          if(history.length) telemetry.record(history.map(sshObservation));
+        }).catch(()=>{ /* 上一筆保留原始採樣時間，前端可見過期狀態。 */ })
+          .finally(()=>{sampling=null;});
       }
-      collect();
-      timer=setInterval(()=>{
-        try {
-          if (!verifyRegistry()) throw Error('SESSION_INTEGRITY_CHANGED');
-          collect();
-        }catch{close().catch(()=>console.error('ACM_STOP_HOLD 安裝資料仍需核對'));}
-      },5000);
-      timer.unref();
     }
+    collect();
+    timer=setInterval(()=>{
+      try {
+        if (!verifyRegistry()) throw Error('SESSION_INTEGRITY_CHANGED');
+        collect();
+      }catch{close().catch(()=>console.error('ACM_STOP_HOLD 安裝資料仍需核對'));}
+    },5000);
+    timer.unref();
     return {server,close,info:{host:listeningHost,port:server.address().port,mode,pid:process.pid}};
   } catch(cause){
     await close();
@@ -117,9 +121,10 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   try {
-    const [, , flag,configPath,...extra]=process.argv;
-    if (flag!=='--config'||!configPath||extra.length) throw Error('EXPECTED_CONFIG_ARGUMENT');
-    const service=await startService(configPath);
+    const [, , flag,configPath,siteFlag,sitePath,...extra]=process.argv;
+    if (flag!=='--config'||!configPath||extra.length||
+      (siteFlag!==undefined&&(siteFlag!=='--site'||!sitePath))) throw Error('EXPECTED_CONFIG_ARGUMENT');
+    const service=await startService(configPath,{sitePath});
     const stop=()=>service.close().catch(()=>{process.exitCode=1;console.error('ACM_STOP_HOLD 安裝資料仍需核對');});
     process.once('SIGINT',stop);
     process.once('SIGTERM',stop);
