@@ -229,7 +229,9 @@ async function refreshHistory(){
   const results=await Promise.allSettled(ids.map(id=>get('/acm/v1/dashboard/history?'+new URLSearchParams({nodeId:id,window}))));
   if(version!==historyVersion||!token||!visible('history')) return;
   const groups=results.map((result,index)=>({id:ids[index],samples:result.value?.samples??[]}));
-  renderResourceCharts(el('monitor-charts'),groups,{name,time});
+  const charts=el('monitor-charts');
+  charts.classList.toggle('comparing',groups.length===2);
+  renderResourceCharts(charts,groups,{name,time});
   el('monitor-history-status').textContent=groups.length?groups.map((group,index)=>{
     const result=results[index];
     if(result.status==='rejected') return name(group.id)+' · '+result.reason.message;

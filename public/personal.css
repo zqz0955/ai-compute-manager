@@ -93,6 +93,7 @@ tbody tr:last-child td{border-bottom:0}
 .view-filters select{max-width:min(240px,100%)}
 .work-subhead{margin-top:18px}
 .resource-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:9px}
+@media(min-width:821px){.resource-charts.comparing{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .history-chart{height:100%;padding:12px}
 .history-chart svg{display:block;width:100%;height:auto}
 .chart-axis{fill:var(--muted);font-size:11px}

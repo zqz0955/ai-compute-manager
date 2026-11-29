@@ -13,8 +13,10 @@ export function sshObservation(row){
 
 export function personalObservation(node,now){
   const observed=publicNode(node,now);
+  const used=observed.metrics.ramUsedBytes,total=observed.ramBytes;
+  const availableKiB=Number.isFinite(used)&&Number.isFinite(total)&&total>=used?Math.floor((total-used)/1024):null;
   return {id:node.id,label:node.name,source:node.source,status:observed.status,
-    sampledAt:observed.metrics.sampledAt,metrics:{...observed.metrics,ramBytes:observed.ramBytes,
+    sampledAt:observed.metrics.sampledAt,metrics:{...observed.metrics,ramBytes:observed.ramBytes,availableKiB,
       swapBytes:observed.swapBytes,diskBytes:observed.diskBytes},
     ollama:node.source==='WINDOWS_LOCAL'?'WINDOWS_OLLAMA_UNCONFIGURED':observed.models===null?'UNKNOWN':'READ_ONLY_SAMPLED',
     models:(observed.models??[]).map(row=>({name:row.id,digest:row.digest,size:row.sizeBytes,
