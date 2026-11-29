@@ -4,9 +4,16 @@ const errors = {
   ORIGIN_DENIED:[403,'只接受 IPv4 本機同源請求'], INFERENCE_DISABLED:[403,'推論尚未取得資格'],
   NOT_FOUND:[404,'查無接口或工作'], MODEL_UNAVAILABLE:[404,'查無已啟用的模型'],
   METHOD_NOT_ALLOWED:[405,'此接口不接受指定方法'], CONTENT_TYPE:[415,'需要 UTF-8 JSON'],
-  BODY_LIMIT:[413,'請求內容超出上限'], RATE_LIMIT:[429,'超出請求頻率上限'],
+  BODY_LIMIT:[413,'請求內容超出上限'],
+  TRANSFER_ENCODING_UNSUPPORTED:[400,'此路由不支援指定的 HTTP 傳輸編碼'],
+  CONTENT_ENCODING_UNSUPPORTED:[415,'請使用未壓縮的 JSON 內容'],
+  EXPECT_UNSUPPORTED:[417,'此路由不支援 Expect: 100-continue'],
+  OUTPUT_LIMIT:[400,'輸出 Token 超過上限'],
+  CONTEXT_UNSUPPORTED:[400,'不支援所要求的 Context 設定'],
+  RATE_LIMIT:[429,'超出請求頻率上限'],
   BUSY:[429,'並行作業達上限'], QUEUE_FULL:[429,'工作佇列已滿'], CONFLICT:[409,'工作狀態不允許此操作'],
   REQUEST_CONFLICT:[409,'相同請求識別綁定不同內容'], WORKER_UNAVAILABLE:[503,'沒有合格的執行節點'],
+  API_KEY_LIMIT:[409,'API Key 數量已達上限'],
   TOKEN_REGISTRY_UNAVAILABLE:[503,'Token 登錄或安裝設定需要重新驗證'],
   READ_TIMEOUT:[504,'等待工作超過上限，請查詢已建立的工作'],
   JOB_FAILED:[502,'工作未完成，請查詢工作狀態'], RESPONSE_LIMIT:[502,'回應內容超出上限'],
@@ -44,15 +51,24 @@ const errors = {
   STORAGE_UNAVAILABLE:[503,'工作資料目前沒有通過核對'], INTERNAL:[500,'作業失敗']
 };
 
-export function fail(code) {
+const detailNumbers=['limitBytes','receivedBytes','maxMessages','contextTokens','maxContextTokens','estimatedInputTokens',
+  'requestedOutputTokens','maxOutputTokens','availableInputTokens'];
+const detailReasons=['content_length','received_bytes','transfer_encoding','message_size','message_count','utf8_context_estimate','device_budget'];
+
+export function fail(code,details) {
   const known=Object.hasOwn(errors,code)?code:'INTERNAL';
   const [status,message]=errors[known];
-  return Object.assign(Error(message),{status,code:known});
+  const safe={};
+  if(details&&typeof details==='object'){
+    if(detailReasons.includes(details.reason)) safe.reason=details.reason;
+    for(const key of detailNumbers) if(Number.isSafeInteger(details[key])&&details[key]>=0) safe[key]=details[key];
+  }
+  return Object.assign(Error(message),{status,code:known,...(Object.keys(safe).length?{details:safe}:{})});
 }
 
 export function publicError(cause) {
   if (['TimeoutError','AbortError'].includes(cause?.name)) return fail('READ_TIMEOUT');
-  if (Object.hasOwn(errors,cause?.code) && cause.status===errors[cause.code][0]) return fail(cause.code);
+  if (Object.hasOwn(errors,cause?.code) && cause.status===errors[cause.code][0]) return fail(cause.code,cause.details);
   const aliases={
     JOB_NOT_FOUND:'NOT_FOUND', REQUEST_ID_CONFLICT:'REQUEST_CONFLICT',
     IDEMPOTENCY_CONFLICT:'REQUEST_CONFLICT', NODE_UNAVAILABLE:'WORKER_UNAVAILABLE',

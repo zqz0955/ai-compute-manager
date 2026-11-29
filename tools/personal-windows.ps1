@@ -107,7 +107,7 @@ function New-AcmBackupPath {
 }
 
 if ($Action -eq 'Menu') {
-    Write-Host '1. 建立備份   2. 還原備份   3. 升級   4. 切回既有安裝   5. 簽發 API 憑證   6. 開啟私人 SSH 轉送   7. 更新程式（保留憑證）'
+    Write-Host '1. 建立備份   2. 還原備份   3. 升級   4. 切回既有安裝   5. 簽發 API 憑證   6. 開啟私人 SSH 轉送   7. 更新程式（保留憑證）   8. 以舊版程式還原備份'
     switch (Read-Host '選擇操作') {
         '1' { $Action='Backup' }
         '2' { $Action='Restore'; $Backup=Read-Host '備份資料夾完整路徑' }
@@ -116,6 +116,7 @@ if ($Action -eq 'Menu') {
         '5' { $Action='ApiKey' }
         '6' { $Action='Remote'; $Peer=Read-Host 'SSH 轉送設備識別（nx 或 nano）' }
         '7' { $Action='UpdateCode'; $Source=Read-Host '新版已驗證程式資料夾完整路徑' }
+        '8' { $Action='Restore'; $Backup=Read-Host '對應舊版的備份資料夾完整路徑'; $Source=Read-Host '已驗證的舊版程式資料夾完整路徑'; if(!$Source){throw '請指定舊版程式資料夾。'} }
         default { return }
     }
 }
@@ -148,7 +149,9 @@ try {
             Confirm-AcmCode $current.code
             if (!$Backup) { throw '請指定既有的候選備份。' }
             Confirm-AcmOffline $current
-            $next=New-AcmSlot $current.code
+            $restoreCode=if($Source){$Source}else{$current.code}
+            Confirm-AcmCode $restoreCode
+            $next=New-AcmSlot $restoreCode
             $null=Invoke-AcmRc $next.code @('restore',$Backup,$next.install)
             Complete-AcmSlot $next
             Write-Host ('還原完成 ' + $next.name + '，原安裝 ' + $current.name)

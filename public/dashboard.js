@@ -1,7 +1,11 @@
+import {resourceMetrics as metrics,renderResourceCharts} from './resource-charts.js';
+
 const el = id => document.getElementById(id);
 const unknown = 'UNKNOWN';
 const offlineMessage = '請先連線以讀取資料。';
 const apiRoot = '/acm/v1';
+const fromWorkspace=location.pathname==='/management';
+const ownerSession='acm-v2-operator';
 const inputLimit = 32768;
 const encoder = new TextEncoder();
 const active = new Set(['QUEUED', 'RUNNING', 'STOPPING']);
@@ -20,10 +24,10 @@ const placementReasons = {
   TELEMETRY_STALE: '採樣已過期', TELEMETRY_UNKNOWN: '採樣或身分無法核對', NODE_OFFLINE: '節點已回報離線',
 };
 const modes = { simulation: '離線模擬', 'read-only': '唯讀管理' };
-const observedSources = new Set(['WINDOWS_LOCAL', 'JETSON_AGENT', 'V06_V07_BRIDGE']);
+const observedSources = new Set(['WINDOWS_LOCAL', 'JETSON_AGENT', 'V06_V07_BRIDGE', 'PINNED_SSH']);
 const sampleMaxAgeMs = 15000;
 const sources = { SIMULATION: '離線模擬', CONFIGURED_ONLY: '僅配置資料', WINDOWS_LOCAL:'Windows 本機採樣',
-  JETSON_AGENT:'Jetson Agent 遙測', V06_V07_BRIDGE:'既有唯讀監控轉接', OBSERVED:'實際遙測', MIXED:'實際與模擬來源' };
+  PINNED_SSH:'受信 SSH 採樣', JETSON_AGENT:'Jetson Agent 遙測', V06_V07_BRIDGE:'既有唯讀監控轉接', OBSERVED:'實際遙測', MIXED:'實際與模擬來源' };
 const dualOverlap = { observed: '觀測到重疊', sequential: '先後執行', pending: '擷取時待判定', unknown: '時間重疊未知' };
 const fmt = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 });
 const dateFmt = new Intl.DateTimeFormat('zh-TW', {
@@ -242,7 +246,7 @@ function renderDashboard() {
   const nodes = rows(data?.nodes);
   const options = nodes.map(node => [node.id, node.name || node.id]);
   const mode = modeOf(data?.mode);
-  el('mode').textContent = data ? display(data.version) + ' · ' + mode : 'v2.0.0-rc.1 · 尚未連線';
+  el('mode').textContent = data ? display(data.version) + ' · ' + mode : 'v2.0.0-rc.2 · 尚未連線';
   el('mode-notice').hidden = !data;
   el('mode-notice').dataset.mode = data?.mode || '';
   el('mode-notice').textContent = data?.mode === 'simulation'
@@ -332,60 +336,7 @@ async function loadDashboard() {
   }
 }
 
-const metrics = [
-  { name: 'CPU 使用率', unit: '%', get: row => finite(row.cpuPercent, 0, 100) ? row.cpuPercent : null, fixed: 100 },
-  { name: 'GPU 使用率', unit: '%', get: row => finite(row.gpuPercent, 0, 100) ? row.gpuPercent : null, fixed: 100 },
-  { name: 'RAM 使用量', unit: 'GiB', get: row => finite(row.ramUsedBytes) ? row.ramUsedBytes / 1024 ** 3 : null },
-  { name: '磁碟使用量', unit: 'GiB', get: row => finite(row.diskUsedBytes) ? row.diskUsedBytes / 1024 ** 3 : null },
-  { name: '溫度', unit: '°C', get: row => finite(row.temperatureC, -100) ? row.temperatureC : null },
-];
 
-function svg(tag, attributes, text) {
-  const item = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attributes)) item.setAttribute(key, value);
-  if (text) item.textContent = text;
-  return item;
-}
-
-function chart(spec, group, scale, bounds, comparing) {
-  const panel = make('article', '', 'panel history-chart');
-  const title = spec.name + '（' + spec.unit + '）';
-  panel.append(make('h3', comparing ? title + ' · ' + nodeName(group.id) : title));
-  const timeline = group.samples.filter(sample => timestamp(sample.sampledAt));
-  const values = timeline.map(spec.get).filter(value => value !== null);
-  if (!values.length) {
-    panel.append(make('p', 'UNKNOWN · 尚無有效採樣', 'muted work-note'));
-    return panel;
-  }
-  const graph = svg('svg', {
-    viewBox: '0 0 460 128', role: 'img', 'aria-label': nodeName(group.id) + ' · ' + title + '變化圖。明細見採樣資料表。',
-  });
-  const [first, last] = bounds;
-  const [min, max] = scale;
-  for (const [y, value] of [[16, max], [58, (min + max) / 2], [100, min]]) {
-    graph.append(svg('line', { x1: 45, x2: 448, y1: y, y2: y, class: 'chart-grid' }),
-      svg('text', { x: 41, y: y + 4, 'text-anchor': 'end', class: 'chart-axis' }, fmt.format(value)));
-  }
-  let previous = null;
-  let path = '';
-  for (const row of timeline) {
-    const value = spec.get(row);
-    if (value === null) {
-      previous = null;
-      continue;
-    }
-    const x = last === first ? 246.5 : 45 + 403 * (row.sampledAt - first) / (last - first);
-    const y = 100 - 84 * (value - min) / (max - min);
-    const command = previous !== null && row.sampledAt - previous <= 15000 ? 'L' : 'M';
-    path += command + x.toFixed(2) + ' ' + y.toFixed(2);
-    graph.append(svg('circle', { cx: x, cy: y, r: 2.6, class: 'chart-point' }));
-    previous = row.sampledAt;
-  }
-  graph.append(svg('path', { d: path, class: 'chart-line' }));
-  panel.append(graph, make('p', values.length + ' 筆有效讀數 · ' + time(timeline[0].sampledAt) +
-    ' 至 ' + time(timeline.at(-1).sampledAt), 'muted work-note'));
-  return panel;
-}
 
 function clearHistory(message) {
   el('history-status').textContent = message;
@@ -440,15 +391,7 @@ async function loadHistory() {
     }).join('\n');
     const samples = groups.flatMap(group => group.samples);
     if (!samples.length) return;
-    const comparing = groups.length > 1;
-    const timeline = samples.filter(sample => timestamp(sample.sampledAt));
-    const times = timeline.map(sample => sample.sampledAt);
-    const bounds = [Math.min(...times), Math.max(...times)];
-    el('history-charts').replaceChildren(...metrics.flatMap(spec => {
-      const values = timeline.map(spec.get).filter(value => value !== null);
-      const scale = [Math.min(0, ...values), spec.fixed ?? Math.max(1, ...values)];
-      return groups.map(group => chart(spec, group, scale, bounds, comparing));
-    }));
+    renderResourceCharts(el('history-charts'),groups,{name:nodeName,time});
     samples.sort((a, b) => (b.sampledAt ?? 0) - (a.sampledAt ?? 0));
     el('history-samples').replaceChildren(...samples.map(sample => {
       const row = make('tr');
@@ -823,6 +766,7 @@ el('access').addEventListener('submit', event => {
   else el('access-status').textContent = '模型執行憑證已提供。請加入管理讀取憑證以載入工作區。';
 });
 el('clear-credentials').addEventListener('click', () => {
+  if(fromWorkspace){sessionStorage.removeItem(ownerSession);el('access').hidden=false;}
   resetSession();
   el('read-token').focus();
 });
@@ -856,16 +800,36 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => resetSession());
 
-function markNavigation() {
-  const hash = location.hash === '#task-detail' ? '#tasks' : location.hash;
-  const links = [...document.querySelectorAll('.work-nav a')];
-  const current = links.find(link => link.getAttribute('href') === hash) || links[0];
-  for (const link of links) {
-    if (link === current) link.setAttribute('aria-current', 'location');
+const navigation=[...document.querySelectorAll('.work-nav a')];
+const sections=new Set(navigation.map(link=>link.hash));
+function markNavigation(){
+  const hash=location.hash==='#task-detail'?'#tasks':location.hash;
+  const current=sections.has(hash)?hash:'#overview';
+  for(const link of navigation){
+    const selected=link.hash===current;
+    el(link.hash.slice(1)).hidden=!selected;
+    if(selected) link.setAttribute('aria-current','location');
     else link.removeAttribute('aria-current');
   }
+  if(location.hash!=='#main-content') window.scrollTo(0,0);
+  if(location.hash==='#task-detail') el('task-detail').focus({preventScroll:true});
+  if(current==='#history'&&session?.dashboard) void loadHistory();
 }
-
-window.addEventListener('hashchange', markNavigation);
-resetSession();
+document.addEventListener('click',event=>{
+  const link=event.target.closest('a[href^="#"]');
+  if(!link||!sections.has(link.hash)&&link.hash!=='#task-detail'||event.defaultPrevented||
+    event.ctrlKey||event.metaKey||event.shiftKey||event.altKey) return;
+  event.preventDefault();
+  if(location.hash!==link.hash) history.pushState(null,'',link.hash);
+  markNavigation();
+});
+window.addEventListener('hashchange',markNavigation);
+el('workspace-home').hidden=!fromWorkspace;
+const shared=fromWorkspace?sessionStorage.getItem(ownerSession):null;
+resetSession(/^[A-Za-z0-9_-]{43}$/.test(shared??'')?shared:'');
+if(fromWorkspace&&session.readToken){
+  el('access').hidden=true;
+  el('access-policy').textContent='沿用此分頁的個人工作區登入。';
+}
 markNavigation();
+if(session.readToken) void loadDashboard();

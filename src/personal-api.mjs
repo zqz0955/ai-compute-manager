@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {fail,publicError} from './api-error.mjs';
-import {contexts,maximumOutput,maximumStoredOutput} from './personal-limits.mjs';
-import {complete,createCompletionStream,hasKeys,readJson} from './inference-http.mjs';
+import {contexts,maximumOutput,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages} from './personal-limits.mjs';
+import {complete,createCompletionStream,hasKeys} from './inference-http.mjs';
 import {placePersonal} from './personal-placement.mjs';
 
 const threadPath=/^\/acm\/v2\/threads\/([0-9a-f-]{36})(\/turns)?$/;
@@ -16,13 +16,13 @@ const emptyBackend={
   generate:async()=>{throw fail('PERSONAL_SITE_UNAVAILABLE');}
 };
 
-export function createPersonalApi({store,backend=emptyBackend,requestStop}){
+export function createPersonalApi({store,backend=emptyBackend,keys,requestStop}){
   const active=new Map();
   const limit=backend.maxParallel??1;
   let stopping=false;
   const tickets=new Map();
-  const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions';
-  const handle=async({req,res,path,search,token,requireScope,requireMethod,requireNoBody,json,recheck,setStream})=>{
+  const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||Boolean(keys&&path==='/v1/acm-connection');
+  const handle=async({req,res,path,search,token,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
     const match=threadPath.exec(path);
     let before=null;
     if(search){
@@ -38,13 +38,30 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
     const post=async scope=>{
       requireScope(token,scope);
       requireMethod(req,res,'POST');
-      const body=await readJson(req);
+      const body=await readBody();
       recheck();
       return body;
     };
+    function permit(permission){
+      requireScope(token,'personal:run');
+      if(keys&&!keys.permissions(token).includes(permission)) throw fail('SCOPE_REQUIRED');
+    }
+    if(keys?.owns(path)){
+      return keys.handle({req,res,path,token,get,post,requireScope,requireMethod,requireNoBody,json});
+    }
+    if(keys&&path==='/v1/acm-connection'){
+      get('personal:run');
+      if(!keys.isApi(token)) throw fail('SCOPE_REQUIRED');
+      const devices=await backend.devices();
+      recheck();
+      const permissions=keys.permissions(token);
+      keys.record(token);
+      return json(200,{status:'CONNECTED',permissions,
+        inferenceReady:!backend.hold?.()&&devices.some(node=>node.status==='ONLINE'&&node.models.some(row=>row.eligible))});
+    }
     if(path==='/acm/v2/devices'){
       get('personal:read');
-      return json(200,{devices:await backend.devices(),siteConfigured:backend!==emptyBackend,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
+      return json(200,{devices:await (backend.resources?.()??backend.devices()),siteConfigured:backend!==emptyBackend,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
         hold:backend.hold?.()??null,
         controlled:{status:'HOLD',reason:'H3 / H4 / H5 / CLEANUP'},
         modelChanges:{status:'READ_ONLY',reason:'共用 Ollama 模型庫。新增與移除須於設備維護時核對。'}});
@@ -80,7 +97,7 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
     }
     const cancel=cancelPath.exec(path);
     if(cancel){
-      requireScope(token,'personal:run');
+      permit('chat');
       requireMethod(req,res,'POST');
       requireNoBody(req);
       const entry=[...active.values()].find(row=>row.activity.id===cancel[1]);
@@ -104,6 +121,7 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
     }
     if(path==='/v1/models'){
       get('personal:run');
+      permit('models');
       const data=(await backend.devices()).filter(node=>node.status==='ONLINE').flatMap(node=>node.models.filter(row=>row.eligible).map(row=>({
         id:node.id+'/'+row.name,object:'model',created:0,owned_by:'acm-personal-ollama',
         acm_context:row.maxContext,acm_max_output:row.maxOutput,acm_gpu:row.gpu??null
@@ -117,6 +135,8 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
         if(choices.length>1) data.push({id:'auto/'+name,object:'model',created:0,owned_by:'acm-personal-ollama',
           acm_context:Math.max(...choices.map(row=>row.acm_context)),
           acm_max_output:Math.max(...choices.map(row=>row.acm_max_output))});
+      recheck();
+      keys?.record(token);
       return json(200,{object:'list',data});
     }
     if(match&&!match[2]){
@@ -126,10 +146,11 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
       return json(200,thread);
     }
     if(!match&&path!=='/v1/chat/completions') throw fail('NOT_FOUND');
-    const body=await post('personal:run');
-    if(stopping||active.size>=limit) throw fail('BUSY');
     const thread=match?.[1]??null;
     if(thread) requireScope(token,'personal:read');
+    else permit('chat');
+    const body=await post('personal:run');
+    if(stopping||active.size>=limit) throw fail('BUSY');
     if(!hasKeys(body,[...params,...(thread?['device','model','content']:['model','messages'])]) ||
       ('stream' in body&&typeof body.stream!=='boolean') ||
       ('max_tokens' in body&&'max_completion_tokens' in body)) throw fail('BAD_REQUEST');
@@ -141,8 +162,11 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
     if(!['cpu','gpu','auto'].includes(requestedProcessor)) throw fail('BAD_REQUEST');
     const requestedTokens=body.max_tokens??body.max_completion_tokens;
     const temperature=body.temperature??.2,topP=body.top_p??.9;
-    if(requestedTokens!==undefined&&(!Number.isInteger(requestedTokens)||requestedTokens<1||requestedTokens>maximumOutput)||
-      ('context' in body&&!contexts.includes(body.context)) ||
+    if(Number.isInteger(requestedTokens)&&requestedTokens>maximumOutput)
+      throw fail('OUTPUT_LIMIT',{requestedOutputTokens:requestedTokens,maxOutputTokens:maximumOutput});
+    if('context' in body&&!contexts.includes(body.context))
+      throw fail('CONTEXT_UNSUPPORTED',{maxContextTokens:contexts.at(-1)});
+    if(requestedTokens!==undefined&&(!Number.isInteger(requestedTokens)||requestedTokens<1)||
       !Number.isFinite(topP)||topP<=0||topP>1 ||
       !Number.isFinite(temperature)||temperature<0||temperature>1||
       typeof body.model!=='string') throw fail('BAD_REQUEST');
@@ -172,12 +196,18 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
       }
     }else{
       messages=body.messages;
-      if(!Array.isArray(messages)||!messages.length||messages.length>32||messages.at(-1)?.role!=='user'||
+      if(!Array.isArray(messages)||!messages.length||messages.at(-1)?.role!=='user'||
         messages.some(row=>!hasKeys(row,['role','content'])||!['system','user','assistant'].includes(row.role)||
-          !text(row.content,8192))) throw fail('BAD_REQUEST');
+          typeof row.content!=='string'||!row.content.isWellFormed()||!row.content.trim())) throw fail('BAD_REQUEST');
+      if(messages.length>maximumApiMessages) throw fail('BODY_LIMIT',{reason:'message_count',maxMessages:maximumApiMessages});
+      const contentBytes=messages.reduce((sum,row)=>sum+Buffer.byteLength(row.content),0);
+      if(contentBytes>maximumApiTextBytes) throw fail('BODY_LIMIT',{reason:'message_size',limitBytes:maximumApiTextBytes,receivedBytes:contentBytes});
     }
-    if(contextCost(messages)+maxTokens>context) throw fail('CONTEXT_LIMIT');
+    const estimatedInputTokens=contextCost(messages);
+    if(estimatedInputTokens+maxTokens>context) throw fail('CONTEXT_LIMIT',{reason:'utf8_context_estimate',
+      estimatedInputTokens,contextTokens:context,requestedOutputTokens:maxTokens,availableInputTokens:context-maxTokens});
     if(res.destroyed) return;
+    keys?.record(token);
 
     const job={...store.begin({thread,device,model,prompt:thread?body.content:null,parameters}),model:device+'/'+model,
       source:'PERSONAL_OLLAMA',processor};
@@ -204,19 +234,23 @@ export function createPersonalApi({store,backend=emptyBackend,requestStop}){
       } catch(error){
         const fault=publicError(error);
         store.finish(job.id,error?.held?'HOLD':'FAILED',null,null,fault.code);
+        keys?.record(token,{ok:false});
         throw fault;
       }
       const {output,usage,finishReason,...metrics}=result;
       if(controller.signal.aborted){
         store.finish(job.id,'FAILED',null,metrics,'JOB_CANCELLED');
+        keys?.record(token,{ok:false,usage});
         throw fail('JOB_CANCELLED');
       }
       // 對話查詢與串流都有各自的大小上限。
       if(typeof output!=='string'||Buffer.byteLength(JSON.stringify(output))>maximumStoredOutput){
         store.finish(job.id,'FAILED',null,null,'RESPONSE_LIMIT');
+        keys?.record(token,{ok:false,usage});
         throw fail('RESPONSE_LIMIT');
       }
       store.finish(job.id,'SUCCEEDED',output,{usage,finishReason,...metrics},null);
+      keys?.record(token,{ok:true,usage});
       if(res.destroyed||!canSend) return;
       recheck();
       const completed={...job,state:'SUCCEEDED',output,usage,finishReason,cleanup:{confirmed:true}};

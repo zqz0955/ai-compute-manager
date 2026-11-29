@@ -46,6 +46,7 @@ test('Chrome 真正連到隔離服務，試用、工作權限與手機版操作'
   const errors=[];
   page.on('pageerror',cause=>errors.push(cause.message));
   const find=id=>page.locator('#'+id);
+  const visit=section=>page.locator('nav a[href="#'+section+'"]').click();
   const includes=(id,text)=>page.waitForFunction(([key,expected])=>
     document.getElementById(key)?.textContent.includes(expected),[id,text]);
   const connect=async run=>{
@@ -73,6 +74,7 @@ test('Chrome 真正連到隔離服務，試用、工作權限與手機版操作'
   await find('enroll-key').fill('a'.repeat(59));
   await page.locator('#enrollment button[type="submit"]').click();
   assert.equal(JSON.parse(await find('enroll-output').inputValue()).nodeId,'preview-node');
+  await visit('benchmarks');
   await find('run-input').fill('展示合成工作流程');
   await find('run-submit').click();
   await includes('task-answer','模擬回應');
@@ -85,8 +87,10 @@ test('Chrome 真正連到隔離服務，試用、工作權限與手機版操作'
   await find('task-detail').scrollIntoViewIfNeeded();
   await image('simulation-job.png');
 
+  await visit('overview');
   await find('clear-credentials').click();
   await connect(false);
+  await visit('tasks');
   await page.locator('#task-list button').first().click();
   await includes('task-answer','僅提供給工作建立者');
   assert.deepEqual(await page.evaluate(()=>[localStorage.length,sessionStorage.length]),[0,0]);

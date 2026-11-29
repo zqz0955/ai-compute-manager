@@ -238,6 +238,19 @@ export function openSshBackend(sitePath){
     return polling;
   }
 
+  async function resources(){
+    if(!reservations.count&&!hold()) return devices();
+    // 工作中只取主機讀數，避開 Ollama 連線與正在核對的模型駐留。
+    return Promise.all([...config.nodes.values()].map(async node=>{
+      const previous=latest?.rows.find(row=>row.id===node.id);
+      let metrics=null;
+      try{metrics=JSON.parse(await run(node,sampleCommand));}catch{}
+      return {id:node.id,label:node.name,source:'PINNED_SSH',status:metrics?'ONLINE':'UNKNOWN',
+        sampledAt:metrics?Date.now():previous?.sampledAt??null,metrics,
+        ollama:previous?.ollama??'UNKNOWN',models:previous?.models??[],resident:null,modelDataStale:true};
+    }));
+  }
+
   async function prepareGpuTrial(){
     const node=config.nodes.get('nx');
     if(!node||node.ollamaHost!=='127.0.0.1'||hold()||reservations.count) throw fail('PERSONAL_PENDING_HOLD');
@@ -301,7 +314,7 @@ export function openSshBackend(sitePath){
     const identity=node.machineSha256?'machine=$(sha256sum /etc/machine-id) && test "${machine%% *}" = '+node.machineSha256+' || exit 50\n':'';
     const dispatch=identity+guard+'\n'+(gpu?gpuWork:cpuCommand);
     try{
-      await run(node,dispatch,{input:JSON.stringify({model,messages,stream:true,
+      await run(node,dispatch,{input:JSON.stringify({model,messages,stream:true,truncate:false,shift:false,
         ...(fresh.capabilities.includes('thinking')?{think:false}:{}),keep_alive:0,
         options:{num_gpu:gpu?99:0,num_ctx:context,num_predict:maxTokens,temperature,top_p:topP}}),timeout:gpu?155000:275000,parser});
       const terminal=frames.result();
@@ -379,5 +392,5 @@ export function openSshBackend(sitePath){
     }
   }
 
-  return {devices,generate,hold,relay,prepareGpuTrial,maxParallel:reservations.limit};
+  return {devices,resources,generate,hold,relay,prepareGpuTrial,maxParallel:reservations.limit};
 }

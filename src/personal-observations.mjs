@@ -1,0 +1,22 @@
+import {publicNode} from './management-view.mjs';
+
+export function sshObservation(row){
+  return {id:row.id,name:row.label,platform:'linux-arm64',source:'PINNED_SSH',
+    status:row.status,identityVerified:row.status==='ONLINE',availability:'UNVERIFIED',aliases:[],
+    gpu:{state:'UNKNOWN'},cpuCores:null,gpuBytes:null,metrics:{...row.metrics,sampledAt:row.sampledAt},
+    ramBytes:row.metrics?.ramBytes??null,swapBytes:row.metrics?.swapBytes??null,diskBytes:row.metrics?.diskBytes??null,
+    models:row.modelDataStale||row.ollama!=='ONLINE'?null:row.models.map(model=>({
+      id:model.name,digest:model.digest,sizeBytes:model.size,context:model.modelContext,device:'cpu'
+    })),
+    resident:row.resident};
+}
+
+export function personalObservation(node,now){
+  const observed=publicNode(node,now);
+  return {id:node.id,label:node.name,source:node.source,status:observed.status,
+    sampledAt:observed.metrics.sampledAt,metrics:{...observed.metrics,ramBytes:observed.ramBytes,
+      swapBytes:observed.swapBytes,diskBytes:observed.diskBytes},
+    ollama:node.source==='WINDOWS_LOCAL'?'WINDOWS_OLLAMA_UNCONFIGURED':observed.models===null?'UNKNOWN':'READ_ONLY_SAMPLED',
+    models:(observed.models??[]).map(row=>({name:row.id,digest:row.digest,size:row.sizeBytes,
+      eligible:false,reason:'OBSERVATION_ONLY'})),resident:observed.resident};
+}

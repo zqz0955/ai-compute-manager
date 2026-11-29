@@ -12,7 +12,7 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
   const { chromium } = require(require.resolve('playwright', { paths: [resolve(dirname(process.execPath), '../node_modules')] }));
   const profile = await createWorkspaceFixture('jcm-dashboard-', []);
   const browser = await chromium.launchPersistentContext(profile.root, {
-    channel: 'chrome',
+    channel: 'chrome',headless:true,
     viewport: { width: 1440, height: 900 },
     locale: 'zh-TW',
     args: ['--disable-background-networking', '--disable-component-update', '--no-first-run'],
@@ -33,6 +33,7 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
   }));
   const assets = new Map([
     ['/', ['index.html', 'text/html']], ['/dashboard.js', ['dashboard.js', 'text/javascript']],
+    ['/resource-charts.js',['resource-charts.js','text/javascript']],
     ...['style.css', 'workbench.css', 'v06.css'].map(file => ['/' + file, [file, 'text/css']]),
   ]);
   const jobs = new Map();
@@ -123,6 +124,7 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
   const find = id => page.locator('#' + id);
+  const visit=section=>page.locator('nav a[href="#'+section+'"]').click();
   const includes = (id, text) => page.waitForFunction(([key, expected]) =>
     document.getElementById(key)?.textContent.includes(expected), [id, text]);
   const connect = async run => {
@@ -133,6 +135,7 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
   };
   await page.goto(origin + '/');
   assert.ok(await find('run-submit').isDisabled());
+  await visit('setup');
   await find('enroll-id').fill('fixture-device');
   await find('enroll-publisher').fill('fixture-publisher');
   await find('enroll-key').fill('a'.repeat(59));
@@ -141,16 +144,19 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
   assert.equal(pin.nodeId, 'fixture-device');
   assert.equal(pin.tokenId, 'fixture-publisher');
   assert.equal(pin.kind, 'JETSON_AGENT');
+  await visit('overview');
   assert.equal(await find('run-token').inputValue(), '');
   await connect(true);
   assert.equal(await find('run-token').inputValue(), '');
   await includes('archive-status', '尚未導入');
   await includes('nodes', '0 %');
   await includes('nodes', 'GPU 使用率UNKNOWN');
+  await visit('history');
   await find('history-compare').selectOption('second');
   await includes('history-status', '測試節點 second · 3 筆採樣 · 離線模擬');
   assert.equal(await page.locator('.chart-line').count(), 2);
   assert.match(await page.locator('.chart-line').first().getAttribute('d'), /^M[^L]+M[^L]+$/);
+  await visit('benchmarks');
 
   await find('run-input').fill('測試文字');
   await find('run-submit').click();
@@ -158,27 +164,32 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
   await includes('task-facts', '共 5');
   await find('run-input').fill('測試文字');
   await find('run-submit').click();
+  await visit('tasks');
   await find('task-cancel').click();
   await includes('task-cleanup', 'CLEANUP_UNCONFIRMED');
   await includes('locks', 'CLEANUP_UNCONFIRMED');
 
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await visit('overview');
   await find('clear-credentials').click();
   assert.equal(await find('task-answer').textContent(), '');
   await connect(false);
+  await visit('tasks');
   await page.locator('#task-list button[data-job-id="job-1"]').click();
   await includes('task-answer', '僅提供給工作建立者');
   assert.ok(await find('run-submit').isDisabled());
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
 
   readOnly = true;
+  await visit('overview');
   await page.reload();
   await includes('mode', '尚未連線');
   await connect(true);
   await includes('mode', '唯讀管理');
   await includes('history-status', '目前未導入可讀取的採樣');
   await includes('archive-facts', 'V0.6_SNAPSHOT');
+  await visit('tasks');
   await page.getByText('雙模型對話歷史', { exact: true }).click();
   await includes('archive-duals', '觀測到重疊');
   await includes('archive-duals', '擷取時狀態執行中 · RUNNING');
@@ -189,6 +200,7 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.clock.install({time:new Date()});
   observedAt=await page.evaluate(()=>Date.now());
+  await visit('overview');
   await find('dashboard-refresh').click();
   await includes('nodes','Windows 本機採樣');
   await includes('nodes','0 %');

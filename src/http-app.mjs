@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import pkg from '../package.json' with {type:'json'};
 import {fail,publicError} from './api-error.mjs';
 import {isQualificationController} from './controller.mjs';
-import {bodyLimit,complete,createCompletionStream,jobView,readJson,requestFor} from './inference-http.mjs';
+import {bodyLimit,personalBodyLimit,complete,createCompletionStream,jobView,readJson,requestFor} from './inference-http.mjs';
 import {createManagementApi,createTokenAuthenticator} from './management.mjs';
 import {dashboardView,legacyViews} from './management-view.mjs';
 
@@ -13,18 +13,22 @@ const staticFiles=new Map([
   ['/style.css',['style.css','text/css']],
   ['/v06.css',['v06.css','text/css']],
   ['/workbench.css',['workbench.css','text/css']],
-  ['/dashboard.js',['dashboard.js','text/javascript']]
+  ['/dashboard.js',['dashboard.js','text/javascript']],
+  ['/resource-charts.js',['resource-charts.js','text/javascript']]
 ]);
 const personalFiles=[
+  ['/',['personal.html','text/html']],
   ['/personal',['personal.html','text/html']],
+  ['/management',['index.html','text/html']],
   ['/personal.css',['personal.css','text/css']],
   ['/personal.js',['personal.js','text/javascript']],
-  ['/personal-markdown.js',['personal-markdown.js','text/javascript']]
+  ['/personal-markdown.js',['personal-markdown.js','text/javascript']],
+  ['/personal-keys.js',['personal-keys.js','text/javascript']]
 ];
 const managementPath=/^\/acm\/v1\/(?:health|history|tasks|duals|nodes(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(?:\/(?:models|resident))?)?)$/;
 const ingressPaths=new Set(['/acm/v1/telemetry/challenge','/acm/v1/telemetry/snapshot']);
 const jobPath=/^\/acm\/v1\/jobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/cancel)?$/;
-const singletonHeaders=['host','authorization','origin','sec-fetch-site','content-length','content-type','idempotency-key'];
+const singletonHeaders=['host','authorization','origin','sec-fetch-site','content-length','transfer-encoding','content-encoding','content-type','idempotency-key'];
 const headers={
   'Cache-Control':'no-store',
   'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -66,12 +70,11 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
     if (!verifyRegistry()) throw fail('TOKEN_REGISTRY_UNAVAILABLE');
   }
 
-  const server=createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:5000,keepAliveTimeout:5000,
-    connectionsCheckingInterval:1000},async (req,res)=>{
+  async function handle(req,res,expectContinue=false){
     const id=randomUUID(),start=clock();
     for (const [key,value] of Object.entries(headers)) res.setHeader(key,value);
     res.setHeader('X-Request-Id',id);
-    let token,stream,route='unknown',status=500,code='INTERNAL',counted=false,delegated=false;
+    let token,stream,details,route='unknown',status=500,code='INTERNAL',counted=false,delegated=false;
     const json=(http,value)=>{
       const payload=JSON.stringify(value);
       if (Buffer.byteLength(payload)>262144) throw fail('RESPONSE_LIMIT');
@@ -88,11 +91,19 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       if (singletonHeaders.some(key=>(req.headersDistinct[key]?.length ?? 0)>1)) throw fail('BAD_REQUEST');
       if (typeof req.url!=='string' || req.url.length>2048 || !req.url.startsWith('/') ||
           req.url.startsWith('//') || /[\\#\u0000-\u0020\u007f]/.test(req.url)) throw fail('BAD_REQUEST');
-      if ('transfer-encoding' in req.headers || Number(req.headers['content-length'] ?? 0)>bodyLimit)
-        throw fail('BODY_LIMIT');
       const question=req.url.indexOf('?');
       const path=question<0?req.url:req.url.slice(0,question);
       const search=question<0?'':req.url.slice(question+1);
+      const personalChat=Boolean(personal&&mode==='read-only'&&path==='/v1/chat/completions'&&req.method==='POST');
+      const limit=personalChat?personalBodyLimit:bodyLimit;
+      if(personalChat) route=path;
+      const transfer=req.headers['transfer-encoding']?.toLowerCase();
+      const chunked=personalChat&&transfer==='chunked'&&req.headers['content-length']===undefined;
+      if(transfer&&!chunked) throw fail(personalChat?'TRANSFER_ENCODING_UNSUPPORTED':'BODY_LIMIT',
+        {reason:'transfer_encoding',limitBytes:limit});
+      const announced=Number(req.headers['content-length']??0);
+      if(announced>limit) throw fail('BODY_LIMIT',{reason:'content_length',limitBytes:limit,receivedBytes:announced});
+      if(expectContinue&&!personalChat) throw fail('EXPECT_UNSUPPORTED');
       const asset=assets.get(path);
       if (asset){
         requireNoBody(req);
@@ -128,10 +139,11 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       rateLimit('token:'+token.id,90);
 
       if (personal && mode==='read-only' && personal.owns(path)){
-        route='/acm/v2/personal';
+        if(!personalChat) route='/acm/v2/personal';
         await personal.handle({req,res,path,search,token,requireScope,requireMethod,requireNoBody,
           json:(http,value)=>{json(http,value);status=http;code=null;},
           recheck:()=>{trustedRegistry();authenticate(req.headers.authorization);},
+          readBody:()=>readJson(req,{limit,chunked,start:expectContinue?()=>res.writeContinue():undefined}),
           setStream:value=>{stream=value;}});
         status=res.statusCode;code=null;
       } else if (ingressPaths.has(path)){
@@ -154,11 +166,23 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
         requireMethod(req,res,'GET');
         requireNoBody(req);
         if (path.endsWith('/history')){
-          const query=new URLSearchParams(search),nodeId=query.get('nodeId');
-          if (query.size!==1 || !nodeId || !/^[A-Za-z0-9._:-]{1,128}$/.test(nodeId)) throw fail('BAD_REQUEST');
+          const query=new URLSearchParams(search),nodeId=query.get('nodeId'),window=query.get('window');
+          if(query.size!==(window===null?1:2)||query.getAll('nodeId').length!==1||
+            !nodeId||!/^[A-Za-z0-9._:-]{1,128}$/.test(nodeId)||window!==null&&!['15','60','240'].includes(window))
+            throw fail('BAD_REQUEST');
           if (!controller.nodes().some(row=>row.id===nodeId) &&
               !observations?.().some(row=>row.id===nodeId)) throw fail('NOT_FOUND');
-          json(200,{samples:telemetry.history({nodeId,limit:120})});
+          const to=now();
+          const rows=telemetry.history({nodeId,to,from:window===null?0:to-Number(window)*60_000,limit:window===null?120:3000});
+          const step=Math.max(1,Math.ceil(rows.length/180));
+          let continuous=false;
+          const samples=[];
+          for(const [index,row] of rows.entries()){
+            const previous=rows[index-1];
+            if(!previous||row.sampledAt-previous.sampledAt>15000||row.source!==previous.source) continuous=false;
+            if(index%step===0||index===rows.length-1){samples.push({...row,continuous});continuous=true;}
+          }
+          json(200,{samples,totalSamples:rows.length});
         } else {
           if (search) throw fail('BAD_REQUEST');
           json(200,dashboardView(controller,mode,pkg.version,now(),legacy,observations));
@@ -242,7 +266,7 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       status=200;code=null;
     } catch (cause) {
       const fault=publicError(cause);
-      status=fault.status;code=fault.code;
+      status=fault.status;code=fault.code;details=fault.details;
       if (res.destroyed) return;
       if (res.headersSent){
         if (stream) return stream.error(fault,id);
@@ -251,21 +275,20 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       if (status===401) res.setHeader('WWW-Authenticate','Bearer realm="ACM"');
       if (status===429) res.setHeader('Retry-After','60');
       if (!req.complete) res.setHeader('Connection','close');
-      json(status,{error:{code,message:fault.message},requestId:id});
+      json(status,{error:{code,message:fault.message,...(details?{details}:{})},requestId:id});
     } finally {
       if (counted) active--;
       if (!delegated){
         // 審計保留固定路由模板與驗證結果，排除未驗證的請求欄位。
         try {audit({at:new Date(now()).toISOString(),requestId:id,route,tokenId:token?.id??null,
-          status,code,durationMs:Math.max(0,Math.round(clock()-start))});} catch { /* 審計介面以外的錯誤不輸出請求資料。 */ }
+          status,code,...(details?{details}:{}),durationMs:Math.max(0,Math.round(clock()-start))});} catch { /* 審計介面以外的錯誤不輸出請求資料。 */ }
       }
     }
-  });
+  }
+  const server=createServer({maxHeaderSize:8192,requestTimeout:10000,headersTimeout:5000,keepAliveTimeout:5000,
+    connectionsCheckingInterval:1000},handle);
   server.maxConnections=64;
   server.maxRequestsPerSocket=100;
-  server.on('checkContinue',(_req,res)=>{
-    res.writeHead(417,{...headers,'Connection':'close'});
-    res.end();
-  });
+  server.on('checkContinue',(req,res)=>void handle(req,res,true));
   return server;
 }

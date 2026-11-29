@@ -10,12 +10,17 @@
 <body>
   <a class="skip" href="#workspace">跳至工作區</a>
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>V2.0 候選 3</small></div></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>2.0.0-rc.2</small></div></div>
     <nav aria-label="工作區">
-      <button class="nav current" data-page="chat" aria-current="page">對話</button>
-      <button class="nav" data-page="devices">設備與模型</button>
-      <button class="nav" data-page="tasks">工作紀錄</button>
-      <button class="nav" data-page="api">API 與維護</button>
+      <button class="nav current" data-page="overview" aria-current="page">設備總覽</button>
+      <button class="nav" data-page="monitor">即時監控</button>
+      <button class="nav" data-page="chat">AI 聊天</button>
+      <button class="nav" data-page="devices">模型中心</button>
+      <button class="nav" data-page="tasks">任務中心</button>
+      <button class="nav" data-page="history">監控歷史</button>
+      <button class="nav" data-page="performance">效能分析</button>
+      <button class="nav" data-page="api">API 管理</button>
+      <button class="nav" data-page="settings">設定</button>
     </nav>
     <section id="history-holder" aria-labelledby="history-title">
       <div class="heading-row"><h2 id="history-title">對話紀錄</h2><button id="new-thread" type="button">新增</button></div>
@@ -36,7 +41,37 @@
     </section>
     <p id="notice" class="notice" role="status" hidden></p>
     <div id="pages" hidden>
-      <section id="chat-page" class="page chat-page" aria-labelledby="chat-title">
+      <section id="overview-page" class="page" aria-labelledby="overview-title">
+        <header class="section-head"><h1 id="overview-title">設備總覽</h1></header>
+        <div id="overview-status" class="overview-status" aria-live="polite"></div>
+        <div id="overview-grid" class="device-grid"></div>
+      </section>
+      <section id="monitor-page" class="page" hidden aria-labelledby="monitor-title">
+        <header class="section-head"><div><h1 id="monitor-title">即時資源監控</h1>
+          <p id="monitor-status" class="muted" role="status"></p></div>
+          <button id="refresh-monitor" type="button">重新整理</button>
+        </header>
+        <div id="monitor-grid" class="device-grid"></div>
+      </section>
+      <section id="history-page" class="page" hidden aria-labelledby="history-title-main">
+        <header class="section-head"><div><h1 id="history-title-main">監控歷史</h1>
+          <p class="muted">比較兩台設備的 CPU、GPU、記憶體、磁碟與溫度。</p></div></header>
+        <section class="panel service-panel">
+          <div class="view-filters"><label>設備<select id="monitor-node"></select></label>
+            <label>比較設備<select id="monitor-compare"></select></label>
+            <label>時間範圍<select id="monitor-range"><option value="15">最近 15 分鐘</option>
+              <option value="60" selected>最近 1 小時</option><option value="240">最近 4 小時</option></select></label>
+          </div>
+          <p id="monitor-history-status" class="muted" role="status"></p>
+          <div id="monitor-charts" class="resource-charts"></div>
+          <details id="monitor-sample-details" hidden><summary>查看採樣明細</summary>
+            <div class="table-wrap"><table><thead><tr><th scope="col">時間</th><th scope="col">來源</th>
+              <th scope="col">CPU %</th><th scope="col">GPU %</th><th scope="col">RAM GiB</th>
+              <th scope="col">磁碟 GiB</th><th scope="col">溫度 °C</th></tr></thead><tbody id="monitor-samples"></tbody></table></div>
+          </details>
+        </section>
+      </section>
+      <section id="chat-page" class="page chat-page" hidden aria-labelledby="chat-title">
         <header class="chat-head">
           <div><p class="muted type-label">個人推論</p><h1 id="chat-title">新對話</h1></div>
           <div class="pickers">
@@ -67,34 +102,91 @@
         </form>
       </section>
       <section id="devices-page" class="page" hidden aria-labelledby="devices-title">
-        <header class="section-head"><div><h1 id="devices-title">設備與模型</h1><p class="muted">查看即時資源、模型摘要和駐留狀態。</p></div>
+        <header class="section-head"><div><h1 id="devices-title">模型中心</h1><p class="muted">查看已安裝模型、容量、駐留與推論資格。</p></div>
           <button id="refresh-devices" type="button">重新整理</button>
         </header>
+        <div class="view-filters"><label>設備<select id="models-node"></select></label></div>
         <div id="device-grid" class="device-grid"></div>
         <p id="model-policy" class="muted"></p>
       </section>
       <section id="tasks-page" class="page" hidden aria-labelledby="tasks-title">
-        <header class="section-head"><div><h1 id="tasks-title">工作紀錄</h1><p class="muted">最近 100 筆個人運算。點選「開啟對話」查看輸入及結果。</p></div>
+        <header class="section-head"><div><h1 id="tasks-title">任務中心</h1><p class="muted">個人工作、取消與已匯入的管理封存。</p></div>
           <button id="refresh-tasks" type="button">重新整理</button>
         </header>
-        <p id="running-tasks" class="muted" role="status"></p>
+        <section class="panel service-panel" aria-labelledby="active-jobs-title">
+          <h2 id="active-jobs-title">執行中</h2><div id="active-jobs"></div>
+        </section>
+        <h2 class="work-subhead">最近工作</h2>
+        <div class="view-filters"><label>設備<select id="tasks-node"></select></label>
+          <label>狀態<select id="tasks-state"><option value="">全部狀態</option><option value="RUNNING">執行中</option>
+            <option value="SUCCEEDED">完成</option><option value="FAILED">失敗或取消</option><option value="HOLD">待核對</option></select></label>
+        </div>
         <div class="table-wrap"><table><thead><tr><th scope="col">時間</th><th scope="col">設備與模型</th><th scope="col">狀態</th>
           <th scope="col">效能</th><th scope="col">對話</th></tr></thead><tbody id="task-rows"></tbody></table></div>
-        <p id="no-tasks" class="muted" hidden>目前沒有工作。</p>
+        <p id="no-tasks" class="muted" hidden>沒有符合篩選的工作。</p>
+        <details class="panel service-panel"><summary>既有管理工作封存</summary>
+          <p id="management-archive-status" class="muted"></p>
+          <div class="table-wrap" id="management-archive" hidden><table><thead><tr><th scope="col">時間</th>
+            <th scope="col">設備</th><th scope="col">工作</th><th scope="col">狀態</th></tr></thead>
+            <tbody id="management-archive-rows"></tbody></table></div>
+        </details>
+      </section>
+      <section id="performance-page" class="page" hidden aria-labelledby="performance-title">
+        <header class="section-head"><div><h1 id="performance-title">效能分析</h1>
+          <p class="muted">按設備、模型與模式比較最近 100 筆工作中的成功樣本。</p></div>
+          <button id="refresh-performance" type="button">重新整理</button>
+        </header>
+        <div class="view-filters"><label>設備<select id="performance-node"></select></label></div>
+        <div class="table-wrap"><table><thead><tr><th scope="col">設備／模型</th><th scope="col">成功樣本</th>
+          <th scope="col">平均首段</th><th scope="col">平均載入耗時</th><th scope="col">平均生成速度</th></tr></thead><tbody id="performance-rows"></tbody></table></div>
+        <p id="performance-empty" class="muted" hidden>尚無可比較的成功樣本。</p>
       </section>
       <section id="api-page" class="page" hidden aria-labelledby="api-title">
-        <h1 id="api-title">API 與維護</h1>
-        <div class="panel service-panel">
-          <h2>個人 OpenAI 相容 API</h2>
+        <header class="section-head"><div><h1 id="api-title">API 管理</h1><p class="muted">管理個人 OpenAI 相容 API 的專用 Key。</p></div>
+          <button id="create-api-key" class="primary" type="button">建立 API Key</button>
+        </header>
+        <section class="panel service-panel" aria-labelledby="api-keys-title">
+          <div class="heading-row"><h2 id="api-keys-title">API Key</h2><button id="refresh-api" type="button">重新整理</button></div>
+          <div class="table-wrap api-table"><table><thead><tr>
+            <th scope="col">名稱與識別</th><th scope="col">權限</th><th scope="col">時間</th>
+            <th scope="col">用量</th><th scope="col">操作</th>
+          </tr></thead><tbody id="api-key-rows"></tbody></table></div>
+          <p id="api-empty" class="muted" hidden>目前沒有 API Key。</p>
+        </section>
+        <section class="panel service-panel" aria-labelledby="api-connect-title">
+          <h2 id="api-connect-title">客戶端連線</h2>
           <dl><div><dt>Base URL</dt><dd><code id="base-url"></code></dd></div>
-          <div><dt>接口</dt><dd><code>GET /v1/models</code><br><code>POST /v1/chat/completions</code></dd></div>
-          <div><dt>憑證權限</dt><dd><code>personal:run</code></dd></div></dl>
-          <p class="muted">從桌面簽發專用 API 憑證。模型 ID 使用「設備／模型」，可從模型清單選擇 auto／模型。請求可傳入 processor、context、top_p 和輸出上限。</p>
+          <div><dt>可用模型 ID</dt><dd><select id="api-model-id" aria-label="串接範例的模型 ID"></select></dd></div></dl>
+          <form id="api-test-form" class="api-test" autocomplete="off">
+            <label for="api-test-key">測試 API Key</label>
+            <input id="api-test-key" type="password" autocomplete="off" spellcheck="false" required>
+            <button id="api-test-submit" type="submit">測試連線</button>
+          </form>
+          <p id="api-test-result" role="status"></p>
+          <p class="muted">測試驗證當前服務、Key 與設備狀態，不啟動推論。Python 範例需要聊天權限，curl 列表需要模型讀取權限。</p>
+          <details><summary>Python 串接範例</summary><pre><code id="api-python"></code></pre></details>
+          <details><summary>curl 串接範例（Bash）</summary><pre><code id="api-curl"></code></pre></details>
+        </section>
+        <section class="panel service-panel" aria-labelledby="api-remote-title">
+          <h2 id="api-remote-title">從另一台電腦使用</h2>
+          <ol><li>保持 ACM 控制器在線，從 Windows 桌面開啟「私人 SSH 轉送」並取得 Unix socket 路徑。</li>
+            <li>在能透過私人網路登入該 Jetson 的電腦，執行 <code>ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8793:SOCKET user@jetson</code>，代入實際 socket 與受信主機。</li>
+            <li>在該電腦使用同一 Base URL 與獨立 API Key。先測連線，再執行模型請求。轉送與客戶端 SSH 視窗皆需保持開啟。</li></ol>
+        </section>
+      </section>
+      <section id="settings-page" class="page" hidden aria-labelledby="settings-title">
+        <header class="section-head"><div><h1 id="settings-title">設定與維護</h1></div></header>
+        <div class="panel service-panel">
+          <h2>工作區與初次設定</h2>
+          <p id="settings-site" class="muted"></p>
+          <p>使用桌面入口取得或更新工作區登入憑證。新的設備站點須由管理員核對 SSH、模型及資源基線。</p>
+          <a class="secondary-link" href="/management#setup">登錄唯讀監控來源</a>
         </div>
         <div class="panel service-panel">
           <h2>受控派送</h2>
           <p id="controlled"></p>
-          <a href="/" class="secondary-link">開啟管理 Dashboard</a>
+          <p class="muted">管理 Dashboard 提供原受控資格、資源鎖與離線模擬的進階診斷。</p>
+          <a href="/management#diagnostics" class="secondary-link">開啟進階診斷</a>
         </div>
         <div class="panel service-panel">
           <h2>本機維護</h2>
@@ -103,6 +195,30 @@
         </div>
       </section>
     </div>
+    <dialog id="key-editor" aria-labelledby="key-editor-title">
+      <form id="key-editor-form" autocomplete="off">
+        <h2 id="key-editor-title"></h2>
+        <label id="key-editor-name-box">名稱<input id="key-editor-name" required maxlength="80"></label>
+        <label>效期（小時）<input id="key-editor-ttl" type="number" min="1" max="720" step="1" value="168" required></label>
+        <fieldset id="key-editor-permissions">
+          <legend>適用權限</legend>
+          <label><input type="checkbox" value="models" checked> 列出模型</label>
+          <label><input type="checkbox" value="chat" checked> 執行聊天</label>
+        </fieldset>
+        <p id="key-rotation-note" class="muted" hidden>舊 Key 會立即失效，權限及歷史用量會保留。</p>
+        <p id="key-editor-error" role="alert"></p>
+        <div class="dialog-actions"><button id="key-edit-cancel" type="button">取消</button>
+          <button id="key-editor-submit" type="submit" class="primary">建立 Key</button></div>
+      </form>
+    </dialog>
+    <dialog id="key-reveal" aria-labelledby="key-reveal-title">
+      <h2 id="key-reveal-title">儲存 API Key</h2>
+      <p>完整 Key 僅在此顯示一次。請儲存在你的客戶端或密碼管理工具中。複製會使用本機系統剪貼簿。</p>
+      <label for="key-secret">完整 API Key</label><input id="key-secret" readonly autocomplete="off" spellcheck="false">
+      <p id="key-copy-status" role="status"></p>
+      <div class="dialog-actions"><button id="key-copy" type="button" class="primary">複製 Key</button>
+        <button id="key-secret-done" type="button">關閉</button></div>
+    </dialog>
   </main>
 </body>
 </html>

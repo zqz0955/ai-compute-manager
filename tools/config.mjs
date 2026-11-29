@@ -1,4 +1,6 @@
 export const TOKEN_SCOPES = Object.freeze(['manage:read', 'models:run', 'manage:write', 'telemetry:publish', 'personal:read', 'personal:run', 'personal:stop']);
+export const apiKeyPermissions=Object.freeze(['models','chat']);
+export const isPersonalApiToken=row=>row.scopes.length===1&&row.scopes[0]==='personal:run';
 export const SHA256 = /^[a-f0-9]{64}$/u;
 export const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
 const modelId = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/u;
@@ -110,7 +112,7 @@ export function validateConfig(value) {
 }
 
 export function validateTokens(value) {
-  if (!shape(value, ['version', 'tokens'], ['version', 'tokens', 'revokedIds']) ||
+  if (!shape(value, ['version', 'tokens'], ['version', 'tokens', 'revokedIds', 'apiKeys']) ||
       value.version !== 1 || !list(value.tokens, 256, row => (
     shape(row, ['id', 'sha256', 'scopes', 'expiresAt']) && matches(row.id, IDENTIFIER) &&
     matches(row.sha256, SHA256) && integer(row.expiresAt, 1) && row.scopes?.length > 0 &&
@@ -123,5 +125,17 @@ export function validateTokens(value) {
       retired.length + value.tokens.length > 4096 ||
       new Set([...value.tokens.map(row => row.id), ...retired].map(id => id.toLowerCase())).size !== value.tokens.length + retired.length ||
       new Set(value.tokens.map(row => row.sha256)).size !== value.tokens.length) throw new Error('INVALID_TOKEN_REGISTRY');
+  if(Object.hasOwn(value,'apiKeys')){
+    const apiIds=new Set([...value.tokens.filter(isPersonalApiToken).map(row=>row.id),...retired]);
+    const counts=['requests','completed','failed','promptTokens','completionTokens'];
+    const times=['createdAt','rotatedAt','lastUsedAt'];
+    const fields=['id','name','suffix','permissions',...times,...counts];
+    if(!list(value.apiKeys,256,row=>shape(row,fields)&&apiIds.has(row.id)&&acceptableLabel(row.name)&&
+      (row.suffix===null||matches(row.suffix,/^[A-Za-z0-9_-]{4}$/u))&&
+      list(row.permissions,2,permission=>apiKeyPermissions.includes(permission))&&row.permissions.length>0&&
+      new Set(row.permissions).size===row.permissions.length&&
+      times.every(key=>row[key]===null||integer(row[key],1))&&counts.every(key=>integer(row[key],0)))||
+      new Set(value.apiKeys.map(row=>row.id)).size!==value.apiKeys.length) throw new Error('INVALID_TOKEN_REGISTRY');
+  }
   return value;
 }

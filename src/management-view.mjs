@@ -5,7 +5,7 @@ const metric=(row,key)=>Number.isFinite(row?.[key])?row[key]:null;
 const kiB=(value)=>Number.isFinite(value)?Math.floor(value/1024):null;
 const fresh=(at,now)=>Number.isFinite(at) && now-at<=15000 && at<=now+1000;
 
-export const observedSources=Object.freeze(['WINDOWS_LOCAL','JETSON_AGENT','V06_V07_BRIDGE']);
+export const observedSources=Object.freeze(['WINDOWS_LOCAL','JETSON_AGENT','V06_V07_BRIDGE','PINNED_SSH']);
 const isObserved=node=>observedSources.includes(node.source);
 
 function sampled(node,now) {

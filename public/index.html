@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Compute Manager · v2.0.0-rc.1</title>
+  <title>AI Compute Manager · v2.0.0-rc.2</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/workbench.css">
   <link rel="stylesheet" href="/v06.css">
@@ -22,7 +22,8 @@
       <a href="#benchmarks">效能測試</a>
       <a href="#diagnostics">API 與診斷</a>
     </nav>
-    <span id="mode" class="badge">v2.0.0-rc.1 · 尚未連線</span>
+    <a id="workspace-home" class="link" href="/personal#page=settings" hidden>返回個人工作區</a>
+    <span id="mode" class="badge">v2.0.0-rc.2 · 尚未連線</span>
   </header>
   <main id="main-content" class="work-main" tabindex="-1">
     <section id="overview" aria-labelledby="overview-heading">
@@ -35,7 +36,7 @@
           <h2 id="access-heading">存取權限</h2>
           <button id="clear-credentials" type="button" class="link" disabled>清除本頁憑證</button>
         </div>
-        <p class="muted work-note">憑證只在本頁記憶體使用，重新載入後須再次輸入。</p>
+        <p id="access-policy" class="muted work-note">憑證只在本頁記憶體使用，重新載入後須再次輸入。</p>
         <form id="access" class="access-form" method="post" autocomplete="off">
           <div class="field">
             <label for="read-token">管理讀取憑證 <code>manage:read</code></label>
@@ -55,7 +56,7 @@
       <div id="nodes" class="nodes" aria-labelledby="devices-heading"></div>
     </section>
 
-    <section id="setup" class="work-history" aria-labelledby="setup-heading">
+    <section id="setup" class="work-history" hidden aria-labelledby="setup-heading">
       <header class="section-head wrap group-heading">
         <div><h2 id="setup-heading">初次設定</h2><p class="muted">建立本機讀取權限，選擇模擬或讀取已核對的監控來源。</p></div>
       </header>
@@ -89,7 +90,7 @@
         </section>
       </div>
     </section>
-    <section id="models" class="work-history" aria-labelledby="models-heading">
+    <section id="models" class="work-history" hidden aria-labelledby="models-heading">
       <header class="section-head wrap group-heading">
         <div><h2 id="models-heading">模型中心</h2><p class="muted">查看各節點已安裝與駐留的模型。</p></div>
         <div class="field section-filter"><label for="model-node">節點</label><select id="model-node" disabled></select></div>
@@ -97,7 +98,7 @@
       <div id="model-inventory" class="inventory-grid"></div>
     </section>
 
-    <section id="tasks" class="work-history" aria-labelledby="tasks-heading">
+    <section id="tasks" class="work-history" hidden aria-labelledby="tasks-heading">
       <header class="section-head wrap group-heading">
         <div><h2 id="tasks-heading">任務中心</h2><p class="muted">查看佇列、歷史結果與資源清理狀態。</p></div>
         <button id="task-refresh" class="secondary" type="button" disabled>更新任務</button>
@@ -148,7 +149,7 @@
       </section>
     </section>
 
-    <section id="history" class="work-history" aria-labelledby="history-heading">
+    <section id="history" class="work-history" hidden aria-labelledby="history-heading">
       <header class="group-heading">
         <div><h2 id="history-heading">監控歷史</h2><p class="muted">檢視近期採樣，缺失欄位顯示 UNKNOWN。比較圖共用時間與數值尺度。</p></div>
         <div class="history-controls">
@@ -170,7 +171,7 @@
       </details>
     </section>
 
-    <section id="benchmarks" class="work-history" aria-labelledby="benchmarks-heading">
+    <section id="benchmarks" class="work-history" hidden aria-labelledby="benchmarks-heading">
       <header class="section-head wrap group-heading">
         <div><h2 id="benchmarks-heading">模型效能測試</h2><p class="muted">建立一次模擬模型工作，在任務中心查看耗時、Token 用量及清理結果。</p></div>
         <a id="run-result-link" href="#task-detail" class="link" hidden>查看本次測試結果</a>
@@ -197,7 +198,7 @@
       </div>
     </section>
 
-    <section id="diagnostics" class="work-history" aria-labelledby="diagnostics-heading">
+    <section id="diagnostics" class="work-history" hidden aria-labelledby="diagnostics-heading">
       <header class="section-head wrap group-heading">
         <div><h2 id="diagnostics-heading">API 與診斷</h2><p class="muted">核對資料來源、實機門檻與資源保護狀態。</p></div>
       </header>

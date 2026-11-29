@@ -1,4 +1,6 @@
 export const contexts=[2048,4096,8192];
+export const maximumApiTextBytes=128*1024;
+export const maximumApiMessages=64;
 export const maximumOutput=1024;
 export const maximumStoredOutput=49152;
 const gib=1024**3;

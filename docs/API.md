@@ -6,6 +6,20 @@ V2.0 個人模式在 8793 提供真實 `GET /v1/models` 與 `POST /v1/chat/compl
 
 使用本次啟動畫面 ACM_LISTEN 顯示的 IPv4 loopback 埠。預設位址為 http://127.0.0.1:8787。傳送 Authorization: Bearer 與本機分配給該客戶端的憑證。跟隨轉址、啟用 CORS、把憑證放進網址及傳給其他來源都超出此契約。[OpenAPI](openapi.json)
 
+## 個人 API Key
+
+工作區擁有者可透過 `/acm/v2/api-keys` 建立和查詢 Key，以 `/{id}/rotate` 和 `/{id}/revoke` 輪替或撤銷。此介面須具 `personal:read` 與 `personal:stop`。Key 可別授權 `models`（列出模型）與 `chat`（Chat Completions 和自有工作的取消）。舊 `personal:run` 專用憑證對應兩種權限，建立時間及遮蔽尾碼可能缺資料。
+
+`GET /v1/acm-connection` 使用專用 Key，驗證有效性、可用權限及目前是否有合格推論設備，無模型載入。請求總數計入已授權且完成核對的模型清單、連線測試與已受理聊天。完成後記錄成功或失敗，以及引擎實際回報的輸入與輸出 token。用量按 Key 識別累積，輪替保留歷史。工作區登入憑證不列入統計。登錄保留最近的撤銷用量，累計明細滿 256 筆會先移除最早的撤銷明細，撤銷記錄仍有效。
+
+## 個人 Chat Completions 請求預算
+
+個人 `POST /v1/chat/completions` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB，再按實際設備及模型檢查 Context 和輸出預算。個人路徑的模型配置上限為 8,192 context／1,024 輸出，設備可要求更低。
+
+`413 BODY_LIMIT` 附 `details.reason` 以及適用的 `limitBytes`、`receivedBytes` 或 `maxMessages`。固定長度的 receivedBytes 來自 Content-Length，chunked 則為收到的資料量。`400 CONTEXT_LIMIT` 回傳估算輸入、選定 Context、預留輸出及可用輸入預算。估算以 UTF-8 位元組和額外模板餘裕計算，實際 token 用量由 Ollama 終態回報。ACM API 拒絕整份超限請求，並要求 Ollama 停用自動截斷及 Context shifting。使用較小批次或較高且合格的 Context 再送出。
+
+稽核只記 request ID、固定路由、狀態及數值分類。客戶端應保留 request ID 與診斷欄，避免在共用紀錄保存明文 Key 或分析內容。
+
 ## 權限與路由
 
 | 方法與路由 | Scope | 行為 |

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {request as httpRequest} from 'node:http';
 import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pinPath} from '../tools/lock.mjs';
@@ -114,6 +115,42 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   assert.doesNotMatch(held,/\[DONE\]/);
   const tasks=await (await request('/acm/v2/tasks')).json();
   assert.ok(tasks.tasks.some(row=>row.state==='HOLD'&&row.error==='UPSTREAM_RESOURCE_UNKNOWN'));
+
+  const data=JSON.stringify({model:'nx/demo:2b',context:8192,max_tokens:512,
+    messages:[{role:'user',content:'Analyze sample CSV by region. '+Array.from({length:110},(_,index) =>
+      'region='+(index%4)+',Units='+(30+index)+',Sales='+(32*index+41)).join('\n')}]});
+  const wire=(parts,headers={})=>new Promise((resolve,reject)=>{
+    const client=httpRequest(base+'/v1/chat/completions',{
+      method:'POST',headers:{authorization:'Bearer '+'w'.repeat(43),'content-type':'application/json',...headers}
+    },res=>{
+      const chunks=[];
+      res.on('data',chunk=>chunks.push(chunk));
+      res.once('end',()=>resolve({status:res.statusCode,body:JSON.parse(Buffer.concat(chunks))}));
+    });
+    client.once('error',reject);
+    function send(){for(const part of parts) client.write(part);client.end();}
+    if(headers.expect){client.once('continue',send);client.flushHeaders();}
+    else send();
+  });
+  const padded=' '.repeat(70000)+data;
+  const fixed=await wire([padded],{'content-length':Buffer.byteLength(padded),expect:'100-continue'});
+  assert.equal(fixed.status,200);
+  const byChunks=await wire([padded.slice(0,35000),padded.slice(35000)]);
+  assert.equal(byChunks.status,200);
+  assert.ok(calls.at(-1).messages[0].content.includes('Sales=3529'));
+  const transport=await wire([''],{'content-length':262145});
+  assert.equal(transport.status,413);
+  assert.deepEqual(transport.body.error.details,{reason:'content_length',limitBytes:262144,receivedBytes:262145});
+  const overChunk=await wire([' '.repeat(132000),' '.repeat(132000)]);
+  assert.equal(overChunk.status,413);
+  assert.equal(overChunk.body.error.details.reason,'received_bytes');
+  const tooLong=await request('/v1/chat/completions','w',{model:'nx/demo:2b',context:8192,
+    messages:[{role:'user',content:'data '.repeat(1700)}]});
+  assert.equal(tooLong.status,400);
+  const diagnostic=(await tooLong.json()).error;
+  assert.equal(diagnostic.code,'CONTEXT_LIMIT');
+  assert.equal(diagnostic.details.contextTokens,8192);
+  assert.ok(diagnostic.details.estimatedInputTokens>8192);
 
   paired=true;
   assert.ok((await (await request('/v1/models')).json()).data.some(row=>row.id==='auto/demo:2b'));

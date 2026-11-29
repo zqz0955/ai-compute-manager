@@ -69,8 +69,11 @@ function credentials(rows) {
 }
 
 export function createTokenAuthenticator(tokens, now = Date.now) {
-  const registry=credentials(tokens);
+  const read=typeof tokens==='function'?tokens:()=>tokens;
+  let previous=read(),registry=credentials(previous);
   return function authenticate(header) {
+    const current=read();
+    if(current!==previous){registry=credentials(current);previous=current;}
     const token=/^Bearer ([A-Za-z0-9_-]{43})$/i.exec(header ?? '');
     if (!token) throw fail(401,'UNAUTHENTICATED');
     const hash=createHash('sha256').update(token[1]).digest();

@@ -121,7 +121,7 @@ function tokenChange(installation, operation, id, scopes, ttlValue) {
   if (operation !== 'issue' && !active) throw new Error('TOKEN_ID_UNKNOWN');
   const remaining = registry.tokens.filter(row => row !== active);
   if (operation === 'revoke') {
-    const update = validateTokens({ version: 1, tokens: remaining, revokedIds: [...retired, active.id] });
+    const update = validateTokens({ ...registry, tokens: remaining, revokedIds: [...retired, active.id] });
     replaceJson(installation.tokens, update);
     return { status: 'REVOKED' };
   }
@@ -134,7 +134,9 @@ function tokenChange(installation, operation, id, scopes, ttlValue) {
   }
   const token = randomBytes(32).toString('base64url');
   const record = { id: active?.id ?? id, sha256: digest(token), scopes: tokenScopes, expiresAt: Date.now() + ttl * 3_600_000 };
-  const update = validateTokens({ version: 1, tokens: [...remaining, record], revokedIds: retired });
+  const metadata=registry.apiKeys?.map(row=>row.id===record.id?{...row,suffix:token.slice(-4),rotatedAt:Date.now()}:row);
+  const update = validateTokens({ ...registry, tokens: [...remaining, record], revokedIds: retired,
+    ...(metadata?{apiKeys:metadata}:{}) });
   replaceJson(installation.tokens, update);
   return { status: operation === 'rotate' ? 'ROTATED' : 'ISSUED', id: record.id, token, scopes: tokenScopes, expiresAt: record.expiresAt };
 }
@@ -212,7 +214,7 @@ async function restoreFrom(source, target) {
   const archived = source.tokens.value;
   const registry = validateTokens({ version: 1, tokens: [], revokedIds: [
     ...(archived.revokedIds ?? []), ...archived.tokens.map(row => row.id),
-  ] });
+  ], ...(archived.apiKeys?{apiKeys:archived.apiKeys}:{}) });
   const runtimeFile = name => name.startsWith('data/') || name === storageSealName;
   const files = source.layout.files.filter(runtimeFile);
   const root = initStorage(target, source.layout.directories);

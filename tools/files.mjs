@@ -111,6 +111,7 @@ export function replaceJson(previous, value) {
     renameSync(temp, path);
     renamed = true;
     if (!sameIdentity(staged.id, pinPath(path, 'file').id)) throw new Error('FILE_IDENTITY_CHANGED');
+    return staged;
   } finally {
     if (!renamed) {
       assertPinned(staged);

@@ -7,7 +7,9 @@ import {openTelemetry} from './src/telemetry.mjs';
 import {createLocalMonitor} from './src/local-monitor.mjs';
 import {createObservationStore} from './src/observation-store.mjs';
 import {createPersonalApi} from './src/personal-api.mjs';
+import {createPersonalKeys} from './src/personal-keys.mjs';
 import {openPersonalStore} from './src/personal-store.mjs';
+import {personalObservation,sshObservation} from './src/personal-observations.mjs';
 import {openSshBackend} from './src/personal-ssh.mjs';
 import {fail} from './src/api-error.mjs';
 
@@ -19,8 +21,9 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
   const [major,minor,patch]=process.versions.node.split('.').map(Number);
   if (major!==24 || minor<22 || minor===22 && patch<3 || !process.versions.sqlite) throw Error('NODE_COMPATIBILITY_REQUIRED');
 
-  const {options,tokens,legacy,dataDir,verifyRegistry,recordStorageReady,release}=openSettings(configPath,{requiredConfigSha256});
-  let controller,telemetry,personal,server,timer,stop;
+  const {options,tokens,tokenRegistry,legacy,dataDir,verifyRegistry,recordStorageReady,release}=openSettings(configPath,{requiredConfigSha256});
+  let controller,telemetry,personal,server,timer,stop,site;
+  let personalSamples=[],sampling=null,nextPersonalSample=0;
   const close=()=>stop??=(async()=>{
     clearInterval(timer);
     const ending=server?.listening?new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())):null;
@@ -48,39 +51,53 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
     const scheduledIds=new Set(controller.nodes().map(node=>node.id.toLowerCase()));
     const monitoredIds=[...(localMonitor?['windows-local']:[]),...observations.nodes().map(node=>node.id.toLowerCase())];
     if (monitoredIds.some(id=>scheduledIds.has(id))) throw Error('MONITORING_NODE_COLLISION');
+    const managementIds=new Set([...scheduledIds,...monitoredIds]);
+    const unclaimed=samples=>samples.filter(row=>!managementIds.has(row.id.toLowerCase()));
+    function observedNodes(){
+      return [...observations.nodes(),...unclaimed(personalSamples).map(sshObservation)];
+    }
+    function observedResources(){return observations.nodes().map(row=>personalObservation(row,Date.now()));}
     if(options.personal){
-      let site,siteError;
+      let siteError;
       if(sitePath){
         try{site=openSshBackend(sitePath);}
         catch(error){siteError=error.code??'PERSONAL_SITE_UNAVAILABLE';}
       }
       const backend={
         maxParallel:site?.maxParallel??1,
-        devices:async()=>[
-          ...observations.nodes().filter(row=>row.id==='windows-local').map(row=>({
-            ...row,label:row.name,models:[],ollama:'WINDOWS_OLLAMA_UNCONFIGURED',
-            metrics:{...row.metrics,ramBytes:row.ramBytes,diskBytes:row.diskBytes,swapBytes:row.swapBytes},
-            sampledAt:row.metrics.sampledAt
-          })),
-          ...(await site?.devices()??[])
-        ],
+        devices:async()=>await site?.devices()??[],
+        resources:async()=>{
+          const pinned=personalSamples.length?personalSamples:await site?.devices()??[];
+          const existing=new Set(pinned.map(row=>row.id.toLowerCase()));
+          return [...observedResources().filter(row=>!existing.has(row.id.toLowerCase())),...pinned];
+        },
         generate:(...args)=>{
           if(!site) throw fail('PERSONAL_SITE_UNAVAILABLE');
           return site.generate(...args);
         },
         hold:()=>site?.hold()??siteError??(!site?'PERSONAL_SITE_UNAVAILABLE':null)
       };
-      personal=createPersonalApi({store:openPersonalStore(dataDir),backend,requestStop:requestStop?()=>requestStop(close):undefined});
+      personal=createPersonalApi({store:openPersonalStore(dataDir),backend,keys:createPersonalKeys(tokenRegistry),requestStop:requestStop?()=>requestStop(close):undefined});
     }
     recordStorageReady();
     server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,personal,
-      observations:observations.nodes,telemetryIngress:observations.ingest});
+      observations:observedNodes,telemetryIngress:observations.ingest});
     server.listen({host:listeningHost,port,exclusive:true});
     await once(server,'listening');
-    if (mode==='simulation'||localMonitor){
+    if (mode==='simulation'||localMonitor||site){
       function collect() {
         if (localMonitor) observations.setLocal(localMonitor());
         if (mode==='simulation') telemetry.record(controller.nodes());
+        if(site&&!sampling&&performance.now()>=nextPersonalSample){
+          nextPersonalSample=performance.now()+10_000;
+          sampling=site.resources().then(samples=>{
+            if(stop) return;
+            personalSamples=samples;
+            const history=unclaimed(samples);
+            if(history.length) telemetry.record(history.map(sshObservation));
+          }).catch(()=>{ /* 上一筆保留原始採樣時間，前端可見過期狀態。 */ })
+            .finally(()=>{sampling=null;});
+        }
       }
       collect();
       timer=setInterval(()=>{
