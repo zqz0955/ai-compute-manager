@@ -2,13 +2,14 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AI Compute Manager local API",
-    "version": "1.0.0-preview.1",
-    "description": "IPv4 loopback controller with real read-only observations and simulated execution. Privileged actions and production generation remain gated."
+    "version": "2.0.0-rc.1",
+    "description": "IPv4 loopback controller with live observations, simulated execution and optional personal Ollama chat on Windows. Privileged actions and production scheduling remain gated."
   },
   "servers": [
     {
       "url": "http://127.0.0.1:8787"
-    }
+    },
+    {"url":"http://127.0.0.1:8793","description":"Windows personal workspace"}
   ],
   "security": [
     {
@@ -977,10 +978,23 @@
         }
       }
     },
+    "/acm/v2/jobs/{id}/cancel": {
+      "post":{
+        "summary":"Cancel delivery of a running personal chat",
+        "description":"Requires personal:run and job ownership or workspace read scope. After dispatch, the request drains until verified cleanup.",
+        "parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses":{
+          "202":{"description":"Cancellation requested"},
+          "403":{"description":"Scope required"},
+          "404":{"description":"Active job not found"}
+        }
+      }
+    },
     "/v1/models": {
       "get": {
-        "summary": "List models that can run in the current configured simulation",
-        "x-acm-scope": "models:run",
+        "summary": "List models for the active execution mode",
+        "description":"Personal mode requires personal:run and returns device/model and eligible auto/model IDs.",
+        "x-acm-scope": "models:run (simulation), personal:run (personal)",
         "parameters": [],
         "responses": {
           "200": {
@@ -1008,8 +1022,9 @@
     },
     "/v1/chat/completions": {
       "post": {
-        "summary": "Wait for a simulated chat completion or stream its verified result",
-        "x-acm-scope": "models:run",
+        "summary": "Run a chat completion or stream its result",
+        "description":"Personal mode uses Ollama and requires personal:run, a device/model or auto/model ID, supports processor (cpu, gpu, auto), and accepts an available per-model context and generated-token budget, up to 8192 and 1024 on the reference NX profile. A site can opt in to two independent CPU jobs. GPU runs exclusively.",
+        "x-acm-scope": "models:run (simulation), personal:run (personal)",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -1033,7 +1048,7 @@
         },
         "responses": {
           "200": {
-            "description": "Confirmed simulated completion",
+            "description": "Confirmed simulated or personal Ollama completion",
             "content": {
               "application/json": {
                 "schema": {
@@ -1044,7 +1059,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "description": "Progressive chunks with acm_provisional=true are previews. A final finish_reason, optional usage, and [DONE] require a committed signed terminal result. A failed stream ends without [DONE]."
+                "description": "Progressive chunks with acm_provisional=true are previews. Final finish_reason, optional usage and [DONE] require terminal evidence, resource cleanup and a durable commit. Simulation and qualified modes also validate signatures. A failed stream ends without [DONE]."
               }
             },
             "headers": {

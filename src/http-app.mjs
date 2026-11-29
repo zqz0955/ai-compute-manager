@@ -15,6 +15,12 @@ const staticFiles=new Map([
   ['/workbench.css',['workbench.css','text/css']],
   ['/dashboard.js',['dashboard.js','text/javascript']]
 ]);
+const personalFiles=[
+  ['/personal',['personal.html','text/html']],
+  ['/personal.css',['personal.css','text/css']],
+  ['/personal.js',['personal.js','text/javascript']],
+  ['/personal-markdown.js',['personal-markdown.js','text/javascript']]
+];
 const managementPath=/^\/acm\/v1\/(?:health|history|tasks|duals|nodes(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(?:\/(?:models|resident))?)?)$/;
 const ingressPaths=new Set(['/acm/v1/telemetry/challenge','/acm/v1/telemetry/snapshot']);
 const jobPath=/^\/acm\/v1\/jobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/cancel)?$/;
@@ -36,7 +42,7 @@ const requireNoBody=req=>{
 };
 
 export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,telemetry,legacy=null,observations,
-  telemetryIngress,audit=()=>{},qualificationMode,
+  telemetryIngress,audit=()=>{},qualificationMode,personal,
   now=Date.now,clock=()=>performance.now(),waitMs=90000}){
   const qualification=mode==='engine-qualification';
   if ((!['read-only','simulation'].includes(mode) && !qualification) ||
@@ -44,7 +50,7 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       (qualificationMode!==undefined&&(!qualification||!['legacy-json','legacy-sse'].includes(qualificationMode))) ||
       !Number.isSafeInteger(waitMs) || waitMs<1 || waitMs>90000)
     throw Error('HTTP_CONFIGURATION_INVALID');
-  const assets=new Map([...staticFiles].map(([path,[name,type]])=>
+  const assets=new Map([...staticFiles,...(personal?personalFiles:[])].map(([path,[name,type]])=>
     [path,{body:readFileSync(new URL('../public/'+name,import.meta.url)),type:type+'; charset=utf-8'}]));
   const authenticate=createTokenAuthenticator(tokens,now);
   const management=createManagementApi({tokens,audit,now,clock,verifyRegistry});
@@ -104,10 +110,31 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
         return await management(req,res,{expectedHost:host,ready:true,...legacyViews(controller,telemetry,mode,now(),legacy,observations)});
       }
       trustedRegistry();
+      if(personal&&mode==='read-only'&&path==='/acm/v2/local-session'){
+        route=path;
+        requireMethod(req,res,'POST');
+        if(req.headers.origin!=='http://'+host||search) throw fail('ORIGIN_DENIED');
+        const {ticket}=await readJson(req)??{};
+        trustedRegistry();
+        if(typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw fail('UNAUTHENTICATED');
+        const authorization=personal.redeem(ticket);
+        token=authenticate(authorization);
+        requireScope(token,'personal:read');
+        json(200,{token:authorization.slice(7)});
+        status=200;code=null;
+        return;
+      }
       token=authenticate(req.headers.authorization);
       rateLimit('token:'+token.id,90);
 
-      if (ingressPaths.has(path)){
+      if (personal && mode==='read-only' && personal.owns(path)){
+        route='/acm/v2/personal';
+        await personal.handle({req,res,path,search,token,requireScope,requireMethod,requireNoBody,
+          json:(http,value)=>{json(http,value);status=http;code=null;},
+          recheck:()=>{trustedRegistry();authenticate(req.headers.authorization);},
+          setStream:value=>{stream=value;}});
+        status=res.statusCode;code=null;
+      } else if (ingressPaths.has(path)){
         route=path;
         if (!telemetryIngress) throw fail('NOT_FOUND');
         requireScope(token,'telemetry:publish');

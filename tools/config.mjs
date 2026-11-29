@@ -1,4 +1,4 @@
-export const TOKEN_SCOPES = Object.freeze(['manage:read', 'models:run', 'manage:write', 'telemetry:publish']);
+export const TOKEN_SCOPES = Object.freeze(['manage:read', 'models:run', 'manage:write', 'telemetry:publish', 'personal:read', 'personal:run', 'personal:stop']);
 export const SHA256 = /^[a-f0-9]{64}$/u;
 export const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
 const modelId = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/u;
@@ -84,7 +84,8 @@ function validateMonitoring(value, ids) {
 
 export function validateConfig(value) {
   const fields=['version','mode','port','dataDir','tokenFile','nodes','maxConcurrent'];
-  if (!shape(value,fields,[...fields,'monitoring']) ||
+  if (!shape(value,fields,[...fields,'monitoring','personal']) ||
+      (Object.hasOwn(value,'personal')&&(value.personal!==true||value.mode!=='read-only')) ||
       value.version !== 1 || !['read-only', 'simulation'].includes(value.mode) ||
       !integer(value.port, 0, 65535) || [8875, 8897].includes(value.port) ||
       value.dataDir !== './data' || value.tokenFile !== './tokens.json' ||

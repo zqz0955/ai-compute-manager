@@ -1,4 +1,8 @@
-# 資格矩陣（2026-11-26）
+# 資格矩陣
+
+V2.0 個人推論使用另行確認的設備、資產和短時工作。個人 CPU 並行和 NX 個人 GPU 均未取得 H3/H4/H5 或全域 CLEANUP 資格。[個人產品相容性](COMPATIBILITY.md#v20-個人工作區)
+
+## V1 受控派送基線（2026-11-26）
 
 本輪接續 `NX_LEGACY_BOUNDED_CPU_ACCEPT_LIMITED`。上一輪已完成的裝置、隔離真實引擎、兩位標準 Windows 使用者證據與當次 CPU 實機回條各自保留。整體為 `ACM_V1_0_RC2_SOFTWARE_READY_HARDWARE_PENDING`。
 

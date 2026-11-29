@@ -88,7 +88,8 @@ function completion(job,kind){
   return {id:(chat?'chatcmpl-':'cmpl-')+job.id,object:chat?'chat.completion':'text_completion',
     created:Math.floor(job.createdAt/1000),model:job.model,
     choices:[{index:0,...(chat?{message:{role:'assistant',content:job.output}}:{text:job.output}),
-      finish_reason:job.finishReason==='length'?'length':'stop'}],usage:job.usage,acm_source:job.source??'SIMULATION'};
+      finish_reason:job.finishReason==='length'?'length':'stop'}],usage:job.usage,acm_source:job.source??'SIMULATION',
+    ...(job.processor?{acm_processor:job.processor}:{})};
 }
 
 export function complete(job,kind){
@@ -99,15 +100,16 @@ export function complete(job,kind){
   return completion(job,kind);
 }
 
-export function createCompletionStream(res,job,kind,includeUsage=false){
+export function createCompletionStream(res,job,kind,includeUsage=false,maximumBytes=262144){
   const chat=kind==='chat';
   const base={id:(chat?'chatcmpl-':'cmpl-')+job.id,object:chat?'chat.completion.chunk':'text_completion',
-    created:Math.floor(job.createdAt/1000),model:job.model,acm_source:job.source??'SIMULATION'};
+    created:Math.floor(job.createdAt/1000),model:job.model,acm_source:job.source??'SIMULATION',
+    ...(job.processor?{acm_processor:job.processor}:{})};
   let bytes=0,preview='';
   function write(data){
     const frame='data: '+data+'\n\n';
     const size=Buffer.byteLength(frame);
-    if (bytes+size>262144 || res.writableLength+size>262144) throw fail('RESPONSE_LIMIT');
+    if (bytes+size>maximumBytes || res.writableLength+size>262144) throw fail('RESPONSE_LIMIT');
     if (!res.headersSent) res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8'});
     bytes+=size;
     res.write(frame);

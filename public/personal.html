@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AI Compute Manager</title>
+  <link rel="stylesheet" href="/personal.css">
+  <script type="module" src="/personal.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">跳至工作區</a>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>V2.0 候選 3</small></div></div>
+    <nav aria-label="工作區">
+      <button class="nav current" data-page="chat" aria-current="page">對話</button>
+      <button class="nav" data-page="devices">設備與模型</button>
+      <button class="nav" data-page="tasks">工作紀錄</button>
+      <button class="nav" data-page="api">API 與維護</button>
+    </nav>
+    <section id="history-holder" aria-labelledby="history-title">
+      <div class="heading-row"><h2 id="history-title">對話紀錄</h2><button id="new-thread" type="button">新增</button></div>
+      <div id="threads" class="thread-list"></div>
+    </section>
+    <button id="sign-out" type="button" class="sign-out" hidden>鎖定工作區</button>
+  </aside>
+  <main id="workspace" class="workspace">
+    <header class="topbar"><span>本機工作區</span><span class="connection" id="connection">待登入</span></header>
+    <section id="login" class="login panel" aria-labelledby="login-title">
+      <h1 id="login-title">開啟工作區</h1>
+      <p>從桌面「取得 ACM V2.0 登入憑證」複製後貼在這裡。</p>
+      <form id="login-form" method="post" autocomplete="off">
+        <label for="access-token">存取憑證</label>
+        <input id="access-token" type="password" spellcheck="false" autocomplete="off" required>
+        <button class="primary" type="submit">登入</button>
+      </form>
+    </section>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <div id="pages" hidden>
+      <section id="chat-page" class="page chat-page" aria-labelledby="chat-title">
+        <header class="chat-head">
+          <div><p class="muted type-label">個人推論</p><h1 id="chat-title">新對話</h1></div>
+          <div class="pickers">
+            <label>運算設備<select id="device"></select></label>
+            <label>已安裝模型<select id="model"></select></label>
+            <label>運算模式<select id="processor"><option value="auto">Auto</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+          </div>
+        </header>
+        <div id="messages" class="messages" role="log" aria-label="對話內容" aria-live="polite"></div>
+        <form id="composer" class="composer" method="post" autocomplete="off">
+          <label for="prompt" class="sr-only">訊息</label>
+          <textarea id="prompt" maxlength="8192" rows="3" required placeholder="輸入訊息"></textarea>
+          <div class="composer-bar">
+            <details>
+              <summary>推論參數</summary>
+              <div class="parameters">
+                <label>上下文<select id="model-context"><option value="4096">4,096 tokens</option></select></label>
+                <label>溫度<input id="temperature" type="number" min="0" max="1" step="0.1" value="0.2"></label>
+                <label>Top-p<input id="top-p" type="number" min="0.05" max="1" step="0.05" value="0.9"></label>
+                <label>輸出 token 上限<input id="max-tokens" type="number" min="1" max="1024" value="512"></label>
+              </div>
+            </details>
+            <button id="cancel-job" type="button" hidden disabled>取消輸出</button>
+            <button id="send" class="primary" type="submit" disabled>送出</button>
+          </div>
+          <p id="activity" class="muted" role="status" hidden></p>
+          <p id="chat-hint" class="muted">自動帶入可容納的最近對話。</p>
+        </form>
+      </section>
+      <section id="devices-page" class="page" hidden aria-labelledby="devices-title">
+        <header class="section-head"><div><h1 id="devices-title">設備與模型</h1><p class="muted">查看即時資源、模型摘要和駐留狀態。</p></div>
+          <button id="refresh-devices" type="button">重新整理</button>
+        </header>
+        <div id="device-grid" class="device-grid"></div>
+        <p id="model-policy" class="muted"></p>
+      </section>
+      <section id="tasks-page" class="page" hidden aria-labelledby="tasks-title">
+        <header class="section-head"><div><h1 id="tasks-title">工作紀錄</h1><p class="muted">最近 100 筆個人運算。點選「開啟對話」查看輸入及結果。</p></div>
+          <button id="refresh-tasks" type="button">重新整理</button>
+        </header>
+        <p id="running-tasks" class="muted" role="status"></p>
+        <div class="table-wrap"><table><thead><tr><th scope="col">時間</th><th scope="col">設備與模型</th><th scope="col">狀態</th>
+          <th scope="col">效能</th><th scope="col">對話</th></tr></thead><tbody id="task-rows"></tbody></table></div>
+        <p id="no-tasks" class="muted" hidden>目前沒有工作。</p>
+      </section>
+      <section id="api-page" class="page" hidden aria-labelledby="api-title">
+        <h1 id="api-title">API 與維護</h1>
+        <div class="panel service-panel">
+          <h2>個人 OpenAI 相容 API</h2>
+          <dl><div><dt>Base URL</dt><dd><code id="base-url"></code></dd></div>
+          <div><dt>接口</dt><dd><code>GET /v1/models</code><br><code>POST /v1/chat/completions</code></dd></div>
+          <div><dt>憑證權限</dt><dd><code>personal:run</code></dd></div></dl>
+          <p class="muted">從桌面簽發專用 API 憑證。模型 ID 使用「設備／模型」，可從模型清單選擇 auto／模型。請求可傳入 processor、context、top_p 和輸出上限。</p>
+        </div>
+        <div class="panel service-panel">
+          <h2>受控派送</h2>
+          <p id="controlled"></p>
+          <a href="/" class="secondary-link">開啟管理 Dashboard</a>
+        </div>
+        <div class="panel service-panel">
+          <h2>本機維護</h2>
+          <p class="muted">從桌面 AI Compute Manager 候選維護入口執行備份、升級或回復。</p>
+          <button id="stop" type="button">正常停止服務</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

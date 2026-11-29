@@ -1,0 +1,21 @@
+export const contexts=[2048,4096,8192];
+export const maximumOutput=1024;
+export const maximumStoredOutput=49152;
+const gib=1024**3;
+
+// 保守的派送前估算，包含權重餘裕、系統預留和每 token 的額外空間。
+export function memoryFloorKiB(modelBytes,context,minimumKiB){
+  return Math.max(minimumKiB,Math.ceil((modelBytes*1.35+1.25*gib+context*256*1024)/1024));
+}
+
+export function modelAvailability(node,model,sample){
+  const prefixed={...model,maxContext:null,maxOutput:null,eligible:false};
+  if(node.models[model.name]!==model.digest) return {...prefixed,reason:'UPSTREAM_MODEL_CHANGED'};
+  if(!model.capabilities?.includes('completion')||!model.size||!model.modelContext) return {...prefixed,reason:'MODEL_CHAT_UNVERIFIED'};
+  if(!Number.isSafeInteger(sample?.availableKiB)) return {...prefixed,reason:'CAPACITY_UNKNOWN'};
+  const maxContext=contexts.findLast(context=>context<=Math.min(node.maxContext,model.modelContext)&&
+    memoryFloorKiB(model.size,context,node.memoryKiB)<=sample.availableKiB);
+  if(!maxContext) return {...prefixed,reason:'CAPACITY_UNAVAILABLE',
+    minimumKiB:memoryFloorKiB(model.size,contexts[0],node.memoryKiB)};
+  return {...prefixed,maxContext,maxOutput:node.maxOutput,eligible:true,reason:null};
+}

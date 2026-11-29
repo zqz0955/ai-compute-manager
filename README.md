@@ -1,40 +1,27 @@
-# AI Compute Manager v1.0.0-preview.1
+# AI Compute Manager v2.0.0-rc.1
 
-可在本機查看資源與簽章設備遙測，管理分權 API 及派送合成工作。Dashboard 會顯示資料來源、時間與工作資格。公開 API 與預設設定都只使用 IPv4 loopback。
+ACM 在 Windows 上提供私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
 
-![RC2 候選的 Dashboard 截圖，節點使用合成資料](docs/screenshots/dashboard-preview.png)
+這是 **V2.0 預發布版**。已核對的個人設備可以手動選擇或使用自動選擇。啟用兩台獨立設備後，可各跑一份 CPU 工作。GPU 僅支援個別合格的個人執行路徑。
 
-## Windows 快速開始
+## Windows 開始使用
 
-確認安裝包 SHA-256，解開到新的受保護程式目錄。使用已核對的 Node.js v24.22.3，選擇沒有其他帳號可以替換的新資料位置。
+1. 從 [GitHub Releases](https://github.com/zqz0955/ai-compute-manager/releases) 下載版本與 SHA-256，核對後解開到新的私有程式目錄。先準備已驗證的 Node.js 24.22.3。
+2. 執行下方指令。服務只監聽 IPv4 loopback，工作區預設為 http://127.0.0.1:8793/personal。
+3. 已配置的安裝可從桌面啟動、取得登入憑證與另外簽發 API 憑證。新站點先依操作文件核對 SSH、Ollama 模型摘要與安全基線，再加入推論設備。
 
 ~~~powershell
-$install = Join-Path $env:LOCALAPPDATA 'ACM-Preview'
-node tools/rc.mjs setup $install --monitor-local
-node tools/rc.mjs doctor $install
-node tools/rc.mjs token issue $install viewer manage:read
-.\start.cmd (Join-Path $install 'config.json')
+$root = Join-Path $env:LOCALAPPDATA 'ACM-Personal-V2'
+$node = (Get-Command node).Source
+.\tools\personal-windows.ps1 -Action Start -Root $root -Node $node
 ~~~
 
-控制視窗會顯示本機位址，預設 http://127.0.0.1:8787/。將剛取得的讀取憑證填入 Dashboard。用 Ctrl+C 正常停止。
+- [登入、設備、對話、私人 SSH 轉送及備份回滾](docs/V2-OPERATIONS.md)
+- [API 與 OpenAPI](docs/API.md) · [架構](docs/ARCHITECTURE.md) · [支援矩陣](docs/COMPATIBILITY.md)
+- [唯讀基礎服務與模擬試用](docs/INSTALL.md) · [Jetson Agent](docs/AGENT-INSTALL.md)
+- [安全政策](SECURITY.md) · [授權與第三方元件](docs/LICENSE-REVIEW.md) · [版本紀錄](CHANGELOG.md)
+- [English](README.en.md)
 
-另建安裝位置可使用 --simulation，並簽發獨立的 models:run 憑證。效能測試頁面可建立模擬工作，再到任務中心查看結果、用量與清理回報。[模擬工作畫面](docs/screenshots/simulation-job.png)
+私人 SSH 轉送需要 Windows 控制器在線。外網與手機未驗收。共用模型庫的下載與刪除須由設備管理員另行核准。受控派送與 GPU 硬性隔離的 H3、H4、H5、CLEANUP 資格各自維持守門。
 
-## 產品資料與資格
-
-- [安裝、升級及回復](docs/INSTALL.md)
-- [Windows 和簽章設備遙測](docs/TELEMETRY.md) · [Jetson Agent 安裝](docs/AGENT-INSTALL.md)
-- [API、OpenAPI 和客戶端](docs/API.md) · [架構](docs/ARCHITECTURE.md)
-- [相容性](docs/COMPATIBILITY.md) · [下一次設備驗收](docs/HARDWARE-RUNBOOK.md)
-- [安全政策](SECURITY.md) · [供應鏈、SBOM 及授權](docs/LICENSE-REVIEW.md)
-- [English README](README.en.md)
-
-真實推論、CLEANUP、遠端連線、正式部署與公開發布各自保留准入。
-
-## 本候選的驗收範圍
-
-Windows 標準帳號驗收已完成，Owner 10/10、獨立 Peer 5/5。離線 ARM64 已完成真實 Ollama 非串流和 SSE，以及可信終態、持久鎖與回收提交。這些結果屬於對應的隔離環境，不提供持續實機派送資格。
-
-本輪已讓 Windows、Orin Nano A 與 Orin NX 的真實資料經受核對的唯讀來源進入 V1 簽章介面，並在 Chrome 核對資源、模型與有效空駐留清單。這是同一可信操作程序的限定整合驗收，獨立 API 帳號與命名管道部署仍待驗。詳見 [最新資格矩陣](docs/QUALIFICATION-MATRIX.md)。
-
-2026-11-26，Orin NX 的 Legacy bounded CPU 單次實機驗收通過，單請求 4.969 秒，終態、資源回收與主機復原均有回條。精確峰值仍為 `null`，原 R1 精確峰值資格另行保留。候選的唯讀與模擬功能可依原範圍試用，跨主機與 GPU 維持各自的實機准入。最新逐項界線見 [相容性矩陣](docs/COMPATIBILITY.md)、[GPU 專項計畫](docs/GPU-ADMISSION.md) 及 [部署回滾準備](docs/PRODUCTION-CUTOVER.md)。
+ACM 專案原創且可授權的檔案採 [Apache-2.0](LICENSE)。安裝檔不含 Node.js、Ollama、模型及私人站點資料。

@@ -5,10 +5,12 @@ import { assertPinned, assertPrivateInstallation, pinPath } from './lock.mjs';
 import { digest, jsonBytes, readJson, snapshotFile, writeNewJson } from './files.mjs';
 
 export const FILE_LIMIT = 8 * 1024 ** 3;
+import {inspectPersonalDatabase,personalDatabase} from '../src/personal-store.mjs';
+
 const databases = ['controller.sqlite', 'telemetry.sqlite'];
 export const storageSealName = 'storage-seal.json';
 const storageSeal = Object.freeze({version:1,kind:'ACM_INITIALIZED_STORES'});
-const sqliteNames = databases.flatMap(file => [file, file + '-wal', file + '-shm', file + '-journal']);
+const sqliteNames = [...databases,personalDatabase].flatMap(file => [file, file + '-wal', file + '-shm', file + '-journal']);
 const dataFiles = [...sqliteNames, 'legacy-history.json'];
 const assetName = /^[a-f0-9]{64}\.asset$/u;
 const controllerTables = {
@@ -31,9 +33,10 @@ export function inventoryData(root) {
   const names = readdirSync(pinPath(dataPath, 'directory').path);
   const hasAssets = names.includes('assets');
   const sealed = readdirSync(root).includes(storageSealName);
-  if (sealed && !databases.every(name=>names.includes(name))) throw Error('INITIALIZED_STORE_MISSING');
+  const expected=readJson(join(root,'config.json')).value.personal===true ? [...databases,personalDatabase] : databases;
+  if (sealed && !expected.every(name=>names.includes(name))) throw Error('INITIALIZED_STORE_MISSING');
   if (names.some(name => name !== 'assets' && !dataFiles.includes(name))) throw new Error('UNKNOWN_DATA_ENTRY');
-  for (const db of databases) {
+  for (const db of [...databases,personalDatabase]) {
     if (!names.includes(db) && names.some(name => name.startsWith(db + '-'))) throw new Error('ORPHANED_SQLITE_SIDECAR');
   }
   if (names.includes('telemetry.sqlite') && !names.includes('controller.sqlite')) throw new Error('CONTROLLER_DATABASE_MISSING');
@@ -131,6 +134,7 @@ export async function inspectDatabases(root, files) {
         result[index === 0 ? 'controller' : 'telemetry'] = inspectDatabase(join(scratch.path, name), index === 0);
       }
     }
+    if(selected.includes('data/'+personalDatabase)) result.personal=inspectPersonalDatabase(join(scratch.path,personalDatabase));
     await checkProductReopen(scratch.path, result);
     return result;
   } finally {

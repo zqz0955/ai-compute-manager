@@ -9,6 +9,8 @@ import { absoluteLocalPath, acquireInstallationLock, acquireRecoveryLock, assert
 import { installationId, marker, verifyInstallationManifest, writeInstallationManifest } from './manifest.mjs';
 import { FILE_LIMIT, inspectDatabases, inventoryData, storageSealName } from './storage.mjs';
 
+import {migratePersonalDatabase} from '../src/personal-store.mjs';
+
 const productRoot = fileURLToPath(new URL('..', import.meta.url));
 const fixtureRoot = join(productRoot, 'tools', 'fixtures', 'work');
 const backupMarker = 'backup-manifest.json';
@@ -60,13 +62,16 @@ function writeInstall(root, config, tokens) {
 
 function setup(path, flags) {
   const options = new Set(flags);
-  if (options.size !== flags.length || flags.some(flag => !['--simulation', '--monitor-local'].includes(flag))) {
+  if (options.size !== flags.length || flags.some(flag => !['--simulation', '--monitor-local', '--personal'].includes(flag))) {
     throw new Error('USAGE');
   }
   const monitor = options.has('--monitor-local');
+  const personal = options.has('--personal');
+  if (personal && options.has('--simulation')) throw Error('USAGE');
   if (monitor && process.platform !== 'win32') throw new Error('WINDOWS_MONITOR_PLATFORM_UNSUPPORTED');
   const config = {
-    version: 1, mode: options.has('--simulation') ? 'simulation' : 'read-only', port: 8787,
+    version: 1, mode: options.has('--simulation') ? 'simulation' : 'read-only', port: personal ? 8793 : 8787,
+    ...(personal ? {personal:true} : {}),
     dataDir: './data', tokenFile: './tokens.json', nodes: [], maxConcurrent: 2,
     ...(monitor ? { monitoring: { windowsLocal: true } } : {}),
   };
@@ -387,12 +392,12 @@ function agentPlan() {
 }
 
 const usage = [
-  'setup <new-dir> [--simulation] [--monitor-local]', 'doctor <dir>',
+  'setup <new-dir> [--simulation|--personal] [--monitor-local]', 'doctor <dir>',
   'token issue <dir> <id> <scope[,scope...]> [ttl-hours]',
   'token rotate <dir> <id> [ttl-hours]', 'token revoke <dir> <id>',
   'backup <dir> <new-backup-dir>', 'restore <backup-dir> <new-dir>',
   'upgrade <dir> <new-backup-dir> <new-install-dir>',
-  'migration-check <dir>', 'rollback-check <dir> <backup-dir>',
+  'migration-check <dir>', 'personal-migrate <staged-dir>', 'rollback-check <dir> <backup-dir>',
   'rollback-stage <dir> <backup-dir> <new-dir>',
   'lock-status <dir>', 'recover-lock <dir> <expected-lock-sha256> <new-backup-dir>',
   'uninstall <dir> [--apply]', 'node list <dir>', 'node enroll <dir> <descriptor.json>',
@@ -403,7 +408,7 @@ function main(args) {
   const [command, path, option, ...extra] = args;
   if (command === '--help' && args.length === 1) return { usage, paths: 'Absolute local paths only' };
   if (command === 'agent-plan' && args.length === 1) return agentPlan();
-  if (command === 'setup' && args.length >= 2 && args.length <= 4) return setup(path, args.slice(2));
+  if (command === 'setup' && args.length >= 2 && args.length <= 5) return setup(path, args.slice(2));
   if (command === 'restore' && args.length === 3) return restore(path, option);
   if (command === 'upgrade' && args.length === 4) {
     return useInstallation(path, context => upgrade(context, option, extra[0]));
@@ -434,6 +439,12 @@ function main(args) {
     return useInstallation(path, context => stageRollback(context, option, extra[0]));
   }
   if (command === 'migration-check' && args.length === 2) return useInstallation(path, checkMigration);
+  if (command === 'personal-migrate' && args.length === 2) return useInstallation(path, async context=>{
+    if(!context.config.value.personal) throw Error('PERSONAL_CONFIG_REQUIRED');
+    await checkMigration(context);
+    const sqlite=migratePersonalDatabase(join(context.root,'data'));
+    return {status:'PERSONAL_SCHEMA_READY',sqlite};
+  });
   if (command === 'doctor' && args.length === 2) return useInstallation(path, async context => ({
     ...await checkMigration(context), status: 'READY_OFFLINE', activeTokens: context.tokens.value.tokens.filter(row => row.expiresAt > Date.now()).length,
   }));

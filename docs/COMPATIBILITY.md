@@ -1,5 +1,19 @@
 # 環境與相容性矩陣
 
+## V2.0 個人工作區
+
+| 路徑 | 支援範圍 |
+|---|---|
+| Windows 控制器 | Windows x64、Node.js 24.22.3、NTFS、IPv4 loopback、DPAPI 本機登入。支援 CPU、RAM、磁碟觀測。Intel GPU 推論待驗。 |
+| Orin NX 16 GB | 受信 SSH 與已核對模型摘要。個人 CPU 參考上限 8,192 context／1,024 輸出。Qwen3.5 2B 的個人 GPU 使用短時獨立引擎，上限 4,096／512。 |
+| Orin Nano A 8 GB | Qwen3.5 2B 和 Llama 3.2 3B 為參考 CPU 模型。參考上限 4,096／512，隨記憶體降級。GPU 須獨立驗證，預設停用。 |
+| 雙設備 | 確認兩台主機相互獨立後，CPU 可各跑一份。GPU 獨占。 |
+| 私人轉送 | 依賴 Windows 控制器持續在線及可信 SSH 客戶端。廣域網路、手機及無 Windows 控制器部署各自待驗。 |
+
+派送時核對模型摘要、文字完成能力與即時可用資源。
+
+## V1 受控管理、觀測及模擬
+
 | 路徑 | 要求 | 證據 |
 |---|---|---|
 | Windows x64 控制器、真實本機量測 | Node 24.22.3、IPv4 loopback、本機 NTFS | 隔離 Windows 安裝、啟停、升級、回復與 CPU／RAM／磁碟採樣通過。Windows 安裝驗收使用提升權限的隔離工作區 |

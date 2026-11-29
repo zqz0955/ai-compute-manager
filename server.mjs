@@ -6,17 +6,21 @@ import {openSettings} from './src/settings.mjs';
 import {openTelemetry} from './src/telemetry.mjs';
 import {createLocalMonitor} from './src/local-monitor.mjs';
 import {createObservationStore} from './src/observation-store.mjs';
+import {createPersonalApi} from './src/personal-api.mjs';
+import {openPersonalStore} from './src/personal-store.mjs';
+import {openSshBackend} from './src/personal-ssh.mjs';
+import {fail} from './src/api-error.mjs';
 
 const listeningHost='127.0.0.1';
 
 
-export async function startService(configPath,{requiredConfigSha256,audit=row=>process.stdout.write('ACM_AUDIT='+JSON.stringify(row)+'\n')}={}){
+export async function startService(configPath,{requiredConfigSha256,sitePath,requestStop,audit=row=>process.stdout.write('ACM_AUDIT='+JSON.stringify(row)+'\n')}={}){
 
   const [major,minor,patch]=process.versions.node.split('.').map(Number);
   if (major!==24 || minor<22 || minor===22 && patch<3 || !process.versions.sqlite) throw Error('NODE_COMPATIBILITY_REQUIRED');
 
   const {options,tokens,legacy,dataDir,verifyRegistry,recordStorageReady,release}=openSettings(configPath,{requiredConfigSha256});
-  let controller,telemetry,server,timer,stop;
+  let controller,telemetry,personal,server,timer,stop;
   const close=()=>stop??=(async()=>{
     clearInterval(timer);
     const ending=server?.listening?new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve())):null;
@@ -24,7 +28,7 @@ export async function startService(configPath,{requiredConfigSha256,audit=row=>p
     const grace=setTimeout(()=>server?.closeAllConnections(),2000);
     grace.unref();
     try {
-      const results=await Promise.allSettled([ending,controller?.close()]);
+      const results=await Promise.allSettled([ending,controller?.close(),personal?.close()]);
       const failure=results.find(result=>result.status==='rejected');
       if (failure) throw failure.reason;
       telemetry?.close();
@@ -38,13 +42,38 @@ export async function startService(configPath,{requiredConfigSha256,audit=row=>p
     if (monitoring.windowsLocal&&process.platform!=='win32') throw Error('WINDOWS_MONITOR_PLATFORM_REQUIRED');
     controller=openController({dataDir,mode,nodes,maxConcurrent});
     telemetry=openTelemetry(dataDir);
-    recordStorageReady();
+
     const observations=createObservationStore({sources:monitoring.sources,telemetry});
     const localMonitor=monitoring.windowsLocal?createLocalMonitor(dataDir):null;
     const scheduledIds=new Set(controller.nodes().map(node=>node.id.toLowerCase()));
     const monitoredIds=[...(localMonitor?['windows-local']:[]),...observations.nodes().map(node=>node.id.toLowerCase())];
     if (monitoredIds.some(id=>scheduledIds.has(id))) throw Error('MONITORING_NODE_COLLISION');
-    server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,
+    if(options.personal){
+      let site,siteError;
+      if(sitePath){
+        try{site=openSshBackend(sitePath);}
+        catch(error){siteError=error.code??'PERSONAL_SITE_UNAVAILABLE';}
+      }
+      const backend={
+        maxParallel:site?.maxParallel??1,
+        devices:async()=>[
+          ...observations.nodes().filter(row=>row.id==='windows-local').map(row=>({
+            ...row,label:row.name,models:[],ollama:'WINDOWS_OLLAMA_UNCONFIGURED',
+            metrics:{...row.metrics,ramBytes:row.ramBytes,diskBytes:row.diskBytes,swapBytes:row.swapBytes},
+            sampledAt:row.metrics.sampledAt
+          })),
+          ...(await site?.devices()??[])
+        ],
+        generate:(...args)=>{
+          if(!site) throw fail('PERSONAL_SITE_UNAVAILABLE');
+          return site.generate(...args);
+        },
+        hold:()=>site?.hold()??siteError??(!site?'PERSONAL_SITE_UNAVAILABLE':null)
+      };
+      personal=createPersonalApi({store:openPersonalStore(dataDir),backend,requestStop:requestStop?()=>requestStop(close):undefined});
+    }
+    recordStorageReady();
+    server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,personal,
       observations:observations.nodes,telemetryIngress:observations.ingest});
     server.listen({host:listeningHost,port,exclusive:true});
     await once(server,'listening');

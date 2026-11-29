@@ -1,5 +1,7 @@
 # 本機 API
 
+V2.0 個人模式在 8793 提供真實 `GET /v1/models` 與 `POST /v1/chat/completions`，使用 `personal:run` 及 `device/model` 或 `auto/model` 識別。請查看 `X-ACM-Device`、`X-ACM-Processor` 及 `X-ACM-Job-Id` 回應標頭。[個人 API 契約與範例](V2-OPERATIONS.md#openai-相容-api)
+
 `LEGACY_KERNEL_BOUNDED_CPU_V1` 僅供固定隔離准入工具使用，沒有新增公開 API 或一般安裝模式。模型 scope 不授予該資格。模式、終態、記憶體證據、R1 release 和產品提交均須同次綁定；不完整／事件異常時保持持久 HOLD。原 R1 精確模式與只讀拒絕不變。
 
 使用本次啟動畫面 ACM_LISTEN 顯示的 IPv4 loopback 埠。預設位址為 http://127.0.0.1:8787。傳送 Authorization: Bearer 與本機分配給該客戶端的憑證。跟隨轉址、啟用 CORS、把憑證放進網址及傳給其他來源都超出此契約。[OpenAPI](openapi.json)
