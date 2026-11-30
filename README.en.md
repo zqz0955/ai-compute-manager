@@ -1,6 +1,6 @@
-# AI Compute Manager v2.0.0-rc.4
+# AI Compute Manager v2.0.0-rc.5
 
-ACM is a private AI workspace for Windows with Windows and Jetson resource observations, multi-turn Ollama chat, and a scoped OpenAI-compatible API. The management dashboard also supports signed telemetry and simulated durable jobs.
+ACM is a private AI workspace with a Windows or Linux controller. It provides Windows and Jetson resource observations, multi-turn Ollama chat, and a scoped OpenAI-compatible API. The management dashboard also supports signed telemetry and simulated durable jobs.
 
 This is a **V2.0 prerelease**. A verified personal site supports explicit and automatic device selection. With two independent, approved nodes, each can run one CPU request. Personal GPU support is scoped to a verified model and machine.
 
@@ -24,9 +24,9 @@ $node = (Get-Command node).Source
 - The chat workspace supports plain-text prompts, Markdown output, streaming, persistent conversations, task history, and request budgets. Actual context and output limits depend on the node, model and free memory. The verified reference profile is capped at 8,192 context and 1,024 generated tokens on NX CPU, and 4,096 / 512 on NX GPU and Nano A CPU.
 - The personal API supports `GET /v1/models` and `POST /v1/chat/completions` for text-based JSON and SSE clients. Use a listed `device/model` or `auto/model` ID. The response identifies the actual node and processor. A dedicated API bearer has the `personal:run` scope.
 - Once dispatched, cancellation stops delivery and waits for terminal cleanup. Ambiguous resource state keeps the persistent reservation. The personal paths do not grant H3/H4/H5 or CLEANUP qualifications.
-- Inference loads model weights on demand and normally releases residency after the request. Shared-library download and deletion require authorized device maintenance. Intel GPU inference and Nano A GPU are outside the supported profiles.
-- Existing inference still uses the Windows controller. The Linux ARM64 candidate provides the workspace, read-only device access, and cold restore. Inference cutover, offsite access, and mobile access require separate acceptance. [Linux controller operations and recovery](docs/V2-LINUX-CONTROLLER.md)
-- The maintenance tool supports cold backup and restore. Code-only updates between compatible versions retain the current slot and credentials. Keep the previous source and a verified backup for rollback.
+- Compare two approved CPU nodes in a shared-prompt view with independent streaming, cancellation, history and timing. Search the Ollama and Hugging Face catalogs and check device capacity before model maintenance. Shared-library download and deletion require authorized device maintenance. [Historical feature mapping](docs/V2-FEATURE-HISTORY.md)
+- The reference Linux ARM64 deployment verified systemd reboot, parallel NX and Nano A CPU jobs, and Windows access over a private overlay from a cellular hotspot. Linux GPU and actual phone access have separate acceptance requirements. [Linux operations and recovery](docs/V2-LINUX-CONTROLLER.md) · [Private HTTPS setup](docs/V2-PRIVATE-HTTPS.md)
+- Keep a cold backup and the original code before updating. The comparison database migration adds schema version 3. Use the previous release's cold backup if reverting to a version that only accepts schema 2. Archive newer conversations before restoring the earlier slot.
 
 [Operator guide](docs/V2-OPERATIONS.md) · [OpenAPI](docs/openapi.json) · [Architecture](docs/ARCHITECTURE.md) · [Compatibility matrix](docs/COMPATIBILITY.md) · [Security policy](SECURITY.md) · [繁體中文](README.md)
 

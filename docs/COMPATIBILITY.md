@@ -5,11 +5,11 @@
 | 路徑 | 支援範圍 |
 |---|---|
 | Windows 控制器 | Windows x64、Node.js 24.22.3、NTFS、IPv4 loopback、DPAPI 本機登入。支援 CPU、RAM、磁碟觀測。Intel GPU 推論待驗。 |
-| Linux ARM64 控制器 | Node.js 24.22.3、私有 Unix 資料目錄和 IPv4 loopback。候選支援工作區、釘選 SSH 唯讀接入與 Windows 冷還原。交接前維持推論 HOLD。 |
+| Linux ARM64 控制器 | Node.js 24.22.3、私有 Unix 資料目錄和 IPv4 loopback。參考常駐部署驗證開機與個人 CPU 推論。v2 站點為唯讀。v3 仍須完成每台設備的派送權交接。 |
 | Orin NX 16 GB | 受信 SSH 與已核對模型摘要。個人 CPU 參考上限 8,192 context／1,024 輸出。Qwen3.5 2B 的個人 GPU 使用短時獨立引擎，上限 4,096／512。 |
 | Orin Nano A 8 GB | Qwen3.5 2B 和 Llama 3.2 3B 為參考 CPU 模型。參考上限 4,096／512，隨記憶體降級。GPU 須獨立驗證，預設停用。 |
 | 雙設備 | 確認兩台主機相互獨立後，CPU 可各跑一份。GPU 獨占。 |
-| 私人轉送 | 使用可信 SSH 到當前控制器的 IPv4 loopback。現有推論站點仍由 Windows 提供服務。Linux 長期常駐、廣域網路與手機分別驗收。 |
+| 私人轉送 | 使用可信 SSH 到控制器的 IPv4 loopback。參考站點驗證 Windows 筆電從行動熱點經私人網路連 Linux。手機 HTTPS 須另行部署與實機驗收。 |
 
 派送時核對模型摘要、文字完成能力與即時可用資源。
 

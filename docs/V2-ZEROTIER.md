@@ -28,7 +28,7 @@ ssh -N -T -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
 
 可先確認手機的 ZeroTier 用戶端及 SSH 用戶端是否能維持本機轉送，再用手機瀏覽器開啟本機轉送埠。若要直接在瀏覽器使用私有 HTTPS，候選做法是獨立 HTTPS 閘道，僅綁定 NX 的 ZeroTier 位址，配合已獲授權的成員與防火牆範圍，以及手機原生信任且名稱相符的憑證。
 
-閘道須先驗證外部 Host 和 Origin，再把同來源請求轉送到 ACM 的固定 loopback 端點。既有 ACM 認證、範圍、請求限制、取消與串流契約繼續生效。TLS 設定與憑證驗證完成後，以實體手機及外部網路實測。新增入口服務、憑證信任與網路規則屬部署變更。
+閘道須保留原始 Host 和 Origin，再把同來源請求轉送到 ACM 的固定 loopback 端點。ACM 以設定的確切 HTTPS 來源及原有的工作區／API 權限判斷存取。參見[可替換私人網路的 HTTPS 部署](V2-PRIVATE-HTTPS.md)。
 
 ## English
 

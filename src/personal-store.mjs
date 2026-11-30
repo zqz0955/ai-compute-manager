@@ -6,15 +6,19 @@ import {DatabaseSync} from 'node:sqlite';
 export const personalDatabase='personal.sqlite';
 const applicationId=0x41434d50;
 const runsV1='id,thread,device,model,created,state,prompt,output,metrics,error';
+const comparisonSchema=`CREATE TABLE comparisons(id TEXT PRIMARY KEY,title TEXT NOT NULL,created INTEGER NOT NULL,
+  left_thread TEXT NOT NULL UNIQUE REFERENCES threads(id),right_thread TEXT NOT NULL UNIQUE REFERENCES threads(id),
+  CHECK(left_thread<>right_thread)) STRICT;`;
 
 function validate(db) {
   const version=db.prepare('PRAGMA user_version').get().user_version;
   const tables={threads:'id,title,created',runs:version===1?runsV1:runsV1+',parameters'};
+  if(version===3) tables.comparisons='id,title,created,left_thread,right_thread';
   const rows=db.prepare("SELECT name,type,strict FROM pragma_table_list WHERE schema='main' AND name<>'sqlite_schema'").all();
   const columns=db.prepare('SELECT name FROM pragma_table_xinfo(?) ORDER BY cid');
   if(db.prepare('PRAGMA application_id').get().application_id!==applicationId ||
-    ![1,2].includes(version) ||
-    rows.length!==2 || rows.some(row=>row.type!=='table'||row.strict!==1||!Object.hasOwn(tables,row.name)||
+    ![1,2,3].includes(version) ||
+    rows.length!==Object.keys(tables).length || rows.some(row=>row.type!=='table'||row.strict!==1||!Object.hasOwn(tables,row.name)||
       columns.all(row.name).map(col=>col.name).join(',')!==tables[row.name]) ||
     db.prepare('PRAGMA quick_check(1)').get().quick_check!=='ok' ||
     db.prepare('PRAGMA foreign_key_check').get()) throw Error('PERSONAL_STORAGE_INVALID');
@@ -35,16 +39,22 @@ function openSchema(dir){
   try{
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;');
     if(!present) db.exec(`BEGIN IMMEDIATE;
-      PRAGMA application_id=${applicationId}; PRAGMA user_version=2;
+      PRAGMA application_id=${applicationId}; PRAGMA user_version=3;
       CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT NOT NULL,created INTEGER NOT NULL) STRICT;
       CREATE TABLE runs(id TEXT PRIMARY KEY,thread TEXT REFERENCES threads(id),device TEXT NOT NULL,model TEXT NOT NULL,
         created INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('RUNNING','SUCCEEDED','FAILED','HOLD')),
         prompt TEXT,output TEXT,metrics TEXT,error TEXT,parameters TEXT) STRICT;
       CREATE INDEX runs_thread ON runs(thread,created);
+      ${comparisonSchema}
       COMMIT;`);
     if(validate(db).version===1){
       // 舊工作沒有參數收據，保留 NULL，且遷移不轉換已持久化的工作狀態。
       db.exec('BEGIN IMMEDIATE; ALTER TABLE runs ADD COLUMN parameters TEXT; PRAGMA user_version=2;');
+      validate(db);
+      db.exec('COMMIT');
+    }
+    if(validate(db).version===2){
+      db.exec('BEGIN IMMEDIATE; '+comparisonSchema+' PRAGMA user_version=3;');
       validate(db);
       db.exec('COMMIT');
     }
@@ -70,6 +80,8 @@ export function openPersonalStore(dir) {
     const prior=db.prepare("SELECT prompt,output FROM runs WHERE thread=? AND state='SUCCEEDED' ORDER BY rowid DESC LIMIT 24");
     const tasks=db.prepare('SELECT id,thread,device,model,created,state,metrics,error,parameters FROM runs ORDER BY rowid DESC LIMIT 100');
     const addThread=db.prepare('INSERT INTO threads VALUES (?,?,?)');
+    const addComparison=db.prepare('INSERT INTO comparisons VALUES (?,?,?,?,?)');
+    const listComparisons=db.prepare('SELECT id,title,created,left_thread,right_thread FROM comparisons ORDER BY rowid DESC LIMIT 100');
     const addRun=db.prepare("INSERT INTO runs VALUES (?,?,?,?,?,'RUNNING',?,NULL,NULL,NULL,?)");
     const finish=db.prepare("UPDATE runs SET state=?,output=CASE WHEN thread IS NULL THEN NULL ELSE ? END,metrics=?,error=? WHERE id=? AND state='RUNNING'");
     const project=row=>({...row,metrics:JSON.parse(row.metrics),parameters:JSON.parse(row.parameters)});
@@ -93,6 +105,18 @@ export function openPersonalStore(dir) {
         {role:'user',content:prompt},{role:'assistant',content:output}
       ]),
       tasks:()=>tasks.all().map(project),
+      comparisons:()=>listComparisons.all(),
+      createComparison:title=>{
+        const row={id:randomUUID(),title,created:Date.now(),left_thread:randomUUID(),right_thread:randomUUID()};
+        db.exec('BEGIN IMMEDIATE');
+        try{
+          addThread.run(row.left_thread,title+' [A]',row.created);
+          addThread.run(row.right_thread,title+' [B]',row.created);
+          addComparison.run(row.id,title,row.created,row.left_thread,row.right_thread);
+          db.exec('COMMIT');
+          return row;
+        }catch(error){db.exec('ROLLBACK');throw error;}
+      },
       createThread:title=>{
         const row={id:randomUUID(),title,created:Date.now()};
         addThread.run(row.id,row.title,row.created);

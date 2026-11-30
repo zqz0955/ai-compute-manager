@@ -10,7 +10,7 @@
 <body>
   <a class="skip" href="#workspace">跳至工作區</a>
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>2.0.0-rc.4</small></div></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>2.0.0-rc.5</small></div></div>
     <nav aria-label="工作區">
       <button class="nav current" data-page="overview" aria-current="page">設備總覽</button>
       <button class="nav" data-page="monitor">即時監控</button>
@@ -73,8 +73,9 @@
       </section>
       <section id="chat-page" class="page chat-page" hidden aria-labelledby="chat-title">
         <header class="chat-head">
-          <div><p class="muted type-label">個人推論</p><h1 id="chat-title">新對話</h1></div>
-          <div class="pickers">
+          <div><p class="muted type-label">個人推論</p><h1 id="chat-title">新對話</h1>
+            <button id="compare-toggle" type="button" aria-controls="compare-chat" aria-expanded="false">雙模型對話</button></div>
+          <div class="pickers" id="chat-pickers">
             <label>運算設備<select id="device"></select></label>
             <label>已安裝模型<select id="model"></select></label>
             <label>運算模式<select id="processor"><option value="auto">Auto</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
@@ -100,6 +101,31 @@
           <p id="activity" class="muted" role="status" hidden></p>
           <p id="chat-hint" class="muted">自動帶入可容納的最近對話。</p>
         </form>
+        <section id="compare-chat" hidden aria-labelledby="compare-title">
+          <h2 id="compare-title">雙模型對話</h2>
+          <div class="view-filters"><label>比較紀錄<select id="compare-history"></select></label></div>
+          <div class="device-grid">
+            <article class="device-card compare-lane" data-lane="a"><h3>工作軌 A</h3>
+              <label>設備與模型<select id="compare-model-a"></select></label>
+              <div id="compare-answer-a" class="compare-answer" aria-label="工作軌 A 回覆"></div>
+              <p id="compare-status-a" class="muted" role="status"></p>
+              <button id="compare-stop-a" type="button" disabled>停止 A</button>
+            </article>
+            <article class="device-card compare-lane" data-lane="b"><h3>工作軌 B</h3>
+              <label>設備與模型<select id="compare-model-b"></select></label>
+              <div id="compare-answer-b" class="compare-answer" aria-label="工作軌 B 回覆"></div>
+              <p id="compare-status-b" class="muted" role="status"></p>
+              <button id="compare-stop-b" type="button" disabled>停止 B</button>
+            </article>
+          </div>
+          <p id="compare-readiness" class="muted" role="status"></p>
+          <form id="compare-composer" class="composer" method="post" autocomplete="off">
+            <label for="compare-prompt">共用提示</label>
+            <textarea id="compare-prompt" rows="3" maxlength="8192" required></textarea>
+            <div class="composer-bar"><label>每軌輸出 token 上限<input id="compare-budget" type="number" min="1" max="1024" placeholder="自動"></label>
+              <button id="compare-send" type="submit" class="primary" disabled>同時送出</button></div>
+          </form>
+        </section>
       </section>
       <section id="devices-page" class="page" hidden aria-labelledby="devices-title">
         <header class="section-head"><div><h1 id="devices-title">模型中心</h1><p class="muted">查看已安裝模型、容量、駐留與推論資格。</p></div>
@@ -108,6 +134,25 @@
         <div class="view-filters"><label>設備<select id="models-node"></select></label></div>
         <div id="device-grid" class="device-grid"></div>
         <p id="model-policy" class="muted"></p>
+        <section class="panel service-panel" aria-labelledby="catalog-heading">
+          <h2 id="catalog-heading">模型搜尋與安裝預檢</h2>
+          <form id="model-search" class="view-filters" role="search">
+            <label>名稱、用途或標籤<input id="model-query" type="search" maxlength="120" autocomplete="off"></label>
+            <label>來源<select id="catalog-source"><option value="all">全部</option>
+              <option value="ollama">Ollama</option><option value="huggingface">Hugging Face</option></select></label>
+            <button type="submit">搜尋公開目錄</button>
+          </form>
+          <p class="muted">搜尋詞會傳送至所選的公開目錄。共用模型庫的下載和刪除須由設備管理員在維護窗口確認。</p>
+          <p id="catalog-status" class="muted" role="status"></p>
+          <ul id="catalog-results"></ul>
+          <form id="model-preflight" class="view-filters">
+            <label>目標設備<select id="catalog-device"></select></label>
+            <label>完整模型標籤<input id="catalog-model" required maxlength="128" autocomplete="off" placeholder="模型名稱:標籤"></label>
+            <label>Hugging Face 修訂<input id="catalog-revision" maxlength="40" autocomplete="off"></label>
+            <button id="catalog-preflight-button" type="submit" disabled>檢查容量</button>
+          </form>
+          <div id="catalog-plan" role="status"></div>
+        </section>
       </section>
       <section id="tasks-page" class="page" hidden aria-labelledby="tasks-title">
         <header class="section-head"><div><h1 id="tasks-title">任務中心</h1><p class="muted">個人工作、取消與已匯入的管理封存。</p></div>

@@ -86,7 +86,7 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
       personal=createPersonalApi({store:openPersonalStore(dataDir),backend,keys:createPersonalKeys(tokenRegistry),requestStop:requestStop?()=>requestStop(close):undefined});
     }
     recordStorageReady();
-    server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,personal,
+    server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,personal,privateWorkspaceOrigin:options.privateWorkspaceOrigin,
       observations:observedNodes,telemetryIngress:observations.ingest});
     server.listen({host:listeningHost,port,exclusive:true});
     await once(server,'listening');

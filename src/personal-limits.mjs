@@ -1,6 +1,7 @@
 export const contexts=[2048,4096,8192];
 export const maximumApiTextBytes=128*1024;
 export const maximumApiMessages=64;
+export const personalModelId=/^(?=.{1,128}$)[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.:-]*)*$/;
 export const maximumOutput=1024;
 export const maximumStoredOutput=49152;
 export const contextBaseOverhead=160;

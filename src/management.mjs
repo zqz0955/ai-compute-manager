@@ -164,7 +164,7 @@ export function createManagementApi({tokens,audit=()=>{},now=Date.now,clock=()=>
       nextBefore:!db.snapshotOnly&&groups.length===50?groups.at(-1).cursor:null,...coverage};
   }
   const routes = new Set(['/acm/v1/health','/acm/v1/nodes','/acm/v1/history','/acm/v1/tasks','/acm/v1/duals']);
-  return async function route(req,res,{expectedHost,ready,manager,history,work,source,sourceStatus,inference}) {
+  return async function route(req,res,{expectedHost,expectedOrigin='http://'+expectedHost,ready,manager,history,work,source,sourceStatus,inference}) {
     const requestId=randomUUID(), start=clock();
     let token, routeName='unknown', status=500, code='INTERNAL';
     const response=(http,value)=>{
@@ -177,7 +177,7 @@ export function createManagementApi({tokens,audit=()=>{},now=Date.now,clock=()=>
     try {
       if (!allow('loopback',240)) throw fail(429,'RATE_LIMIT');
       if (req.socket.remoteAddress!=='127.0.0.1' || req.headers.host!==expectedHost ||
-          (req.headers.origin!==undefined && req.headers.origin!=='http://'+expectedHost) ||
+          (req.headers.origin!==undefined && req.headers.origin!==expectedOrigin) ||
           ![undefined,'none','same-origin'].includes(req.headers['sec-fetch-site'])) throw fail(403,'ORIGIN_DENIED');
       if (req.url.length>2048 || req.headers['transfer-encoding']!==undefined ||
           (req.headers['content-length']!==undefined && req.headers['content-length']!=='0')) throw fail(413,'BODY_LIMIT');

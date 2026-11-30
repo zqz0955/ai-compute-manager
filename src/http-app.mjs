@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import pkg from '../package.json' with {type:'json'};
+import {validatePrivateOrigin} from '../tools/config.mjs';
 import {fail,publicError} from './api-error.mjs';
 import {isQualificationController} from './controller.mjs';
 import {bodyLimit,personalBodyLimit,complete,createCompletionStream,jobView,readJson,requestFor} from './inference-http.mjs';
@@ -22,6 +23,8 @@ const personalFiles=[
   ['/management',['index.html','text/html']],
   ['/personal.css',['personal.css','text/css']],
   ['/personal.js',['personal.js','text/javascript']],
+  ['/personal-comparison.js',['personal-comparison.js','text/javascript']],
+  ['/personal-catalog.js',['personal-catalog.js','text/javascript']],
   ['/personal-markdown.js',['personal-markdown.js','text/javascript']],
   ['/personal-keys.js',['personal-keys.js','text/javascript']]
 ];
@@ -48,14 +51,16 @@ const requireNoBody=req=>{
 };
 
 export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,telemetry,legacy=null,observations,
-  telemetryIngress,audit=()=>{},qualificationMode,personal,
+  telemetryIngress,audit=()=>{},qualificationMode,personal,privateWorkspaceOrigin,
   now=Date.now,clock=()=>performance.now(),waitMs=90000}){
   const qualification=mode==='engine-qualification';
   if ((!['read-only','simulation'].includes(mode) && !qualification) ||
       qualification!==isQualificationController(controller) ||
       (qualificationMode!==undefined&&(!qualification||!['legacy-json','legacy-sse'].includes(qualificationMode))) ||
+      (privateWorkspaceOrigin!==undefined&&(!personal||mode!=='read-only')) ||
       !Number.isSafeInteger(waitMs) || waitMs<1 || waitMs>90000)
     throw Error('HTTP_CONFIGURATION_INVALID');
+  const privateOrigin=privateWorkspaceOrigin===undefined?null:validatePrivateOrigin(privateWorkspaceOrigin);
   const assets=new Map([...staticFiles,...(personal?personalFiles:[])].map(([path,[name,type]])=>
     [path,{body:readFileSync(new URL('../public/'+name,import.meta.url)),type:type+'; charset=utf-8'}]));
   const authenticate=createTokenAuthenticator(tokens,now);
@@ -86,9 +91,13 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
     };
     try {
       rateLimit('local',320);
-      const host='127.0.0.1:'+server.address()?.port;
-      if (req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==host ||
-          (req.headers.origin!==undefined && req.headers.origin!=='http://'+host) ||
+      const localHost='127.0.0.1:'+server.address()?.port;
+      const host=req.headers.host;
+      const local=host===localHost;
+      const origin=local?'http://'+localHost:privateOrigin&&host===privateOrigin.host?privateOrigin.origin:null;
+      // 代理只能用預先設定的 Host 和 Origin，轉送來源標頭不參與信任判斷。
+      if (req.socket.remoteAddress!=='127.0.0.1'||!origin ||
+          (req.headers.origin!==undefined && req.headers.origin!==origin) ||
           ![undefined,'none','same-origin'].includes(req.headers['sec-fetch-site'])) throw fail('ORIGIN_DENIED');
       if (singletonHeaders.some(key=>(req.headersDistinct[key]?.length ?? 0)>1)) throw fail('BAD_REQUEST');
       if (typeof req.url!=='string' || req.url.length>2048 || !req.url.startsWith('/') ||
@@ -96,6 +105,8 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       const question=req.url.indexOf('?');
       const path=question<0?req.url:req.url.slice(0,question);
       const search=question<0?'':req.url.slice(question+1);
+      if(!local&&(ingressPaths.has(path)||['/acm/v2/local-session','/acm/v2/browser-ticket','/acm/v2/stop'].includes(path)))
+        throw fail('NOT_FOUND');
       const personalMode=Boolean(personal&&mode==='read-only');
       if(personalMode&&path===invalidChatBase){
         route=invalidChatBase;
@@ -141,13 +152,13 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
       active++;
       if (managementPath.test(path)){
         delegated=true;
-        return await management(req,res,{expectedHost:host,ready:true,...legacyViews(controller,telemetry,mode,now(),legacy,observations)});
+        return await management(req,res,{expectedHost:host,expectedOrigin:origin,ready:true,...legacyViews(controller,telemetry,mode,now(),legacy,observations)});
       }
       trustedRegistry();
       if(personal&&mode==='read-only'&&path==='/acm/v2/local-session'){
         route=path;
         requireMethod(req,res,'POST');
-        if(req.headers.origin!=='http://'+host||search) throw fail('ORIGIN_DENIED');
+        if(req.headers.origin!==origin||search) throw fail('ORIGIN_DENIED');
         const {ticket}=await readJson(req)??{};
         trustedRegistry();
         if(typeof ticket!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw fail('UNAUTHENTICATED');

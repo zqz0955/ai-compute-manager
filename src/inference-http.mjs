@@ -131,6 +131,7 @@ export function createCompletionStream(res,job,kind,includeUsage=false,maximumBy
     if (chat&&!res.headersSent) choice({delta:{role:'assistant'},finish_reason:null},provisional);
   }
   return {
+    start:()=>role(true),
     delta(fragment){
       role(true);
       content(fragment,true);

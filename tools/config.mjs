@@ -84,15 +84,29 @@ function validateMonitoring(value, ids) {
   }
 }
 
+export function validatePrivateOrigin(value) {
+  try {
+    if(typeof value==='string'&&value.length<=255){
+      const parsed=new URL(value);
+      if(parsed.protocol==='https:'&&parsed.origin===value) return parsed;
+    }
+  } catch { /* 只接受正規化後的完整 HTTPS 來源。 */ }
+  throw Error('INVALID_PRIVATE_WORKSPACE_ORIGIN');
+}
+
 export function validateConfig(value) {
   const fields=['version','mode','port','dataDir','tokenFile','nodes','maxConcurrent'];
-  if (!shape(value,fields,[...fields,'monitoring','personal']) ||
+  if (!shape(value,fields,[...fields,'monitoring','personal','privateWorkspaceOrigin']) ||
       (Object.hasOwn(value,'personal')&&(value.personal!==true||value.mode!=='read-only')) ||
       value.version !== 1 || !['read-only', 'simulation'].includes(value.mode) ||
       !integer(value.port, 0, 65535) || [8875, 8897].includes(value.port) ||
       value.dataDir !== './data' || value.tokenFile !== './tokens.json' ||
       !Array.isArray(value.nodes) || value.nodes.length > 64 || !integer(value.maxConcurrent, 1, 16)) {
     throw new Error('INVALID_INSTALLATION_CONFIG');
+  }
+  if(Object.hasOwn(value,'privateWorkspaceOrigin')){
+    if(value.personal!==true) throw Error('PERSONAL_CONFIG_REQUIRED');
+    validatePrivateOrigin(value.privateWorkspaceOrigin);
   }
   const ids = new Set();
   const resources = new Map();

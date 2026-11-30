@@ -1,6 +1,6 @@
 # ACM V2.0 Linux ARM64 控制器
 
-RC4 可用原生 Node.js 24.22.3 執行個人工作區、讀取已釘選的 Jetson 資源與 Ollama 清單，以及還原跨平台離線備份。建議先在 Orin NX 16 GB 驗證控制器容量，Nano A 可保留給推論。參考服務在 root 擁有的程式目錄下，以獨立非 root 帳號執行，狀態目錄權限為 0700。安裝系統單元及配置 SSH 帳號屬部署操作。
+Linux ARM64 可用原生 Node.js 24.22.3 執行個人工作區、讀取已釘選的 Jetson 資源與 Ollama 清單，以及還原跨平台離線備份。參考部署在 Orin NX 16 GB 驗證 systemd 重開機及 NX、Nano A 各一份個人 CPU 工作並行。服務在 root 擁有的程式目錄下，以獨立非 root 帳號執行，狀態目錄權限為 0700。安裝系統單元及配置 SSH 帳號屬部署操作。
 
 ## 初始設定、登入與設備接入
 
@@ -32,9 +32,13 @@ sh start.sh "$HOME/acm-install/config.json" "$HOME/acm-site/site.json"
 
 前檢回報連線與採樣狀態。SSH 或 Ollama 斷線期間，日常頁面保留最後採樣時間並標記過期。換 SSH 執行檔、主機金鑰或站點設定後，先重新核對信任。Linux 站點回報 `LINUX_PERSONAL_CUTOVER_REQUIRED`，待原控制器派送權、正式資源狀態、未完成的資源保留和同機服務衝突完成交接才可接管推論。
 
+v2 站點供唯讀監控。個人 CPU 須使用完成設備端派送交接的 v3 站點，見[設備端派送權與回滾](V2-DISPATCH-OWNERSHIP.md)。
+
+升級含雙軌聊天的版本前先正常停止、冷備份並保留既有程式。新版本會在個人資料庫新增雙軌配對表（schema 3）。回到僅支援 schema 2 的程式時，先另存升級後的資料，再使用升級前的冷備份啟動原版本。
+
 ## 私人連線、啟停與回復
 
-已有 ZeroTier 私人網路的部署可沿用該網路承載可信 SSH。參見 [ACM 與 ZeroTier 接入、手機 HTTPS 和驗收](V2-ZEROTIER.md)。
+可沿用 ZeroTier 或其他可信私人網路承載 SSH。參見 [ZeroTier 參考接入](V2-ZEROTIER.md)及[可替換私人網路的 HTTPS](V2-PRIVATE-HTTPS.md)。
 
 在有核對過的 SSH 路徑上，由筆電或 API 客戶端建立 local forward。手機需支援本機轉送的 SSH 客戶端，並在實際外部網路驗證。跟原工作區一樣使用固定 loopback Base URL。
 

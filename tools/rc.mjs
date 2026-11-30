@@ -407,6 +407,7 @@ const usage = [
   'backup <dir> <new-backup-dir>', 'restore <backup-dir> <new-dir> [--linux-personal]',
   'upgrade <dir> <new-backup-dir> <new-install-dir>',
   'migration-check <dir>', 'personal-migrate <staged-dir>', 'rollback-check <dir> <backup-dir>',
+  'private-origin <dir> <https-origin|off>',
   'rollback-stage <dir> <backup-dir> <new-dir>',
   'lock-status <dir>', 'recover-lock <dir> <expected-lock-sha256> <new-backup-dir>',
   'uninstall <dir> [--apply]', 'node list <dir>', 'node enroll <dir> <descriptor.json>',
@@ -449,6 +450,15 @@ function main(args) {
     return useInstallation(path, context => stageRollback(context, option, extra[0]));
   }
   if (command === 'migration-check' && args.length === 2) return useInstallation(path, checkMigration);
+  if (command === 'private-origin' && args.length === 3) return useInstallation(path, ({config})=>{
+    if(!config.value.personal) throw Error('PERSONAL_CONFIG_REQUIRED');
+    const next={...config.value};
+    if(option==='off') delete next.privateWorkspaceOrigin;
+    else next.privateWorkspaceOrigin=option;
+    validateConfig(next);
+    replaceJson(config,next);
+    return {status:option==='off'?'PRIVATE_ORIGIN_DISABLED':'PRIVATE_ORIGIN_CONFIGURED',started:false};
+  });
   if (command === 'personal-migrate' && args.length === 2) return useInstallation(path, async context=>{
     if(!context.config.value.personal) throw Error('PERSONAL_CONFIG_REQUIRED');
     await checkMigration(context);

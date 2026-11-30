@@ -32,8 +32,10 @@ RevokedKeys /etc/ssh/acm-dispatch-fence/revoked.keys
 - 在啟動任何 Linux 派送前，逐台做真實雙向鑑權，確認 Windows 舊派送 Key 被拒、Linux 的獨立 Key 被接受、管理及 ZeroTier 轉送不受影響。已核對的設備才加入放行名單。Windows 上的備用程式和資料可保留，不得復原舊 SSH 派送路徑。
 - 回滾先停止 Linux 派送，待全部設備工作終態及資源清場確認，兩台回到 `held`，再逐台用當前世代授予 Windows。原資料與切換後的新資料各自保留，資料庫回復依現有 lineage 和完整性規則處理。
 
-RC4 的 Linux 入口仍維持推論拒絕。設備撤銷檔案只提供排他鑑權條件，正式 CPU／GPU、雙設備資格、資源鎖與清場守門仍各自生效。若實機始終無法安全隔離老舊派送入口，維持 Windows 來源與 Linux 唯讀用途。隔離的 OpenSSH 測試只證明機制的行為。
+Linux 站點設定 v2 提供唯讀監控。交接通過後，才在服務帳號的私有目錄啟用 v3 CPU 站點。v3 將 `key` 移至各設備設定，另要求該設備的 `machineSha256`、以實際 `linux` 世代撤銷檔計算的 `revocationSha256`，以及該設備的既有 Ollama 監聽位址。Ollama 只接受 loopback 或相同設備的已釘選私有 IP，派送前即時核對單一監聽位置。站點指定私有目錄內的 `pending.json`，兩台各自通過實際驗收後可設定 `parallel: 2`。回滾或再次授權須重新核對設備端狀態與更新摘要。
+
+CPU 入口在每次派送前及完成後驗證設備身分與撤銷檔，沿用資源鎖、模型與記憶體守門和未清場保留。共置設備只在機器身分相符、唯一執行中的 ACM 單元是 `acm-controller.service`，且單元主 PID 等於目前控制器時，才允許該單元與推論共存。Linux GPU 需獨立的准入與實機證據。
 
 ## Summary in English
 
-Each compute device owns a single persistent OpenSSH revocation file. That file encodes the active dispatch identity and a monotonically increasing generation. Switch via a held state, drain existing SSH sessions and jobs, and positively verify both sides before activating any generation backend. Keep the administrative and ZeroTier forwarding identities separate. Device approval, resource checks and cleanup gates still apply. The RC4 Linux controller remains non-dispatching until the live handover and inference path are commissioned.
+Each compute device owns a single persistent OpenSSH revocation file. That file encodes the active dispatch identity and a monotonically increasing generation. Switch via a held state, drain existing SSH sessions and jobs, and positively verify both sides before activating a CPU site. The read-only Linux site stays at schema v2. Once commissioned, v3 uses per-device keys and pins each device identity and granted revocation-file SHA-256. Keep administrative and ZeroTier forwarding identities separate. Device approval, resource checks, cleanup gates and separate GPU qualification still apply.

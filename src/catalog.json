@@ -1,0 +1,47 @@
+{
+  "checkedOn": "2026-11-15",
+  "models": [
+    {
+      "name": "qwen3.5:2b-q4_K_M",
+      "digest": "1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+      "size": 1945781358,
+      "source": "https://ollama.com/library/qwen3.5:2b-q4_K_M",
+      "modelCard": "https://huggingface.co/Qwen/Qwen3.5-2B",
+      "license": "Apache-2.0",
+      "licenseDigest": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32",
+      "format": "gguf",
+      "minimumVersion": "0.30.0",
+      "features": ["chinese", "english", "chat", "tools", "agents", "vision", "reasoning"],
+      "use": "多語指令、視覺理解與工具呼叫，可作為中文 Agent 的測試候選。",
+      "limitations": "繁體中文輸出、工具呼叫成功率與 Jetson 上的速度均待實測。模型含視覺投影層，下載量包含該層。"
+    },
+    {
+      "name": "qwen2.5:0.5b-instruct-q4_K_M",
+      "digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+      "size": 397821319,
+      "source": "https://ollama.com/library/qwen2.5:0.5b-instruct-q4_K_M",
+      "modelCard": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct",
+      "license": "Apache-2.0",
+      "licenseDigest": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
+      "format": "gguf",
+      "minimumVersion": null,
+      "features": ["chinese", "english", "chat", "tools"],
+      "use": "小型多語指令模型，適合測試中文短問答。官方模板可傳入工具定義。",
+      "limitations": "繁體中文品質及連續工具呼叫能力待實測。官方設定未宣告最低 Ollama 版本。"
+    },
+    {
+      "name": "smollm2:135m-instruct-q4_K_M",
+      "digest": "fd316850965252d917ac2bf811adef10ba91e129e5f2809f2a24a8501ff73e4f",
+      "size": 105466867,
+      "source": "https://ollama.com/library/smollm2:135m-instruct-q4_K_M",
+      "modelCard": "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct",
+      "license": "Apache-2.0",
+      "licenseDigest": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "format": "gguf",
+      "minimumVersion": null,
+      "features": ["english", "chat"],
+      "use": "以英文短問答測試下載、載入與回應流程。三個候選中下載量最小。",
+      "limitations": "模型卡標示英文。135M 標籤的繁體中文、Agent 工具能力與 Jetson 效能未驗證。官方設定未宣告最低 Ollama 版本。"
+    }
+  ]
+}

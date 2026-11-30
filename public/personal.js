@@ -1,5 +1,7 @@
 import {renderMarkdown} from './personal-markdown.js';
 import {createApiCenter} from './personal-keys.js';
+import {createComparison} from './personal-comparison.js';
+import {createModelCatalog} from './personal-catalog.js';
 import {resourceMetrics,renderResourceCharts} from './resource-charts.js';
 
 const el=id=>document.getElementById(id);
@@ -79,6 +81,7 @@ async function request(path,body,method=body===undefined?'GET':'POST'){
 const get=async path=>(await request(path)).json();
 const post=async(path,body)=>(await request(path,body)).json();
 const apiCenter=createApiCenter({get,post,request,notice});
+const modelCatalog=createModelCatalog({el,node,post,deviceOptions,gib});
 window.addEventListener('pagehide',()=>apiCenter.clear());
 
 function routePage(){
@@ -119,16 +122,19 @@ function selectedModels(){
 
 function controls(){
   const eligible=selectedModels();
-  el('send').disabled=!token||busy||workspaceState.busy||Boolean(workspaceState.hold)||!eligible.length||!model.value;
+  const working=busy||comparison.running;
+  el('send').disabled=!token||working||workspaceState.busy||Boolean(workspaceState.hold)||!eligible.length||!model.value;
   el('cancel-job').hidden=!busy;
   el('cancel-job').disabled=!chatJob||chatJob.cancelRequested;
   device.disabled=busy;
   model.disabled=busy||!eligible.length;
   processor.disabled=busy||!eligible.length;
-  el('stop').disabled=busy||workspaceState.busy||workspaceState.concurrency?.active>0;
-  el('new-thread').disabled=busy||!token;
-  el('sign-out').disabled=busy;
-  for(const button of el('threads').querySelectorAll('button')) button.disabled=busy;
+  el('stop').disabled=working||workspaceState.busy||workspaceState.concurrency?.active>0;
+  el('new-thread').disabled=working||!token;
+  el('sign-out').disabled=working;
+  if(busy) el('compare-toggle').disabled=true;
+  else if(!comparison.running) el('compare-toggle').disabled=false;
+  for(const button of el('threads').querySelectorAll('button')) button.disabled=working;
 }
 function modelParameters(){
   const selected=selectedModels().find(item=>item.name===model.value);
@@ -263,6 +269,8 @@ async function refreshDevices(){
     const previous=device.value;
     workspaceState=state;
     nodes=state.devices;
+    comparison.update(nodes,state);
+    modelCatalog.update(nodes);
     deviceOptions('models-node',nodes,'全部設備');
     historyOptions();
     const online=nodes.filter(row=>row.status==='ONLINE'&&Date.now()-(row.sampledAt??0)<=15000).length;
@@ -344,13 +352,13 @@ async function loadThreads(){
   controls();
 }
 async function selectThread(id,changePage=true){
-  if(busy||!token) return;
+  if(busy||comparison.running||!token) return;
   const epoch=++threadVersion;
   try{
     const data=id?await get('/acm/v2/threads/'+id):null;
     if(epoch!==threadVersion||!token) return;
     thread=id;
-    if(changePage) page('chat');
+    if(changePage){comparison.show(false);page('chat');}
     renderThread(data);
     await loadThreads();
     el('prompt').focus();
@@ -465,6 +473,11 @@ async function readStream(response,onDelta){
   }finally{await reader.cancel().catch(()=>{});}
 }
 
+const comparison=createComparison({el,node,get,post,request,readStream,combined,stateText,changed:()=>{
+  controls();
+  if(!comparison.running){void loadThreads().catch(error=>notice(error.message));void refreshDevices();}
+}});
+
 el('composer').addEventListener('submit',async event=>{
   event.preventDefault();
   if(el('send').disabled) return;
@@ -535,6 +548,10 @@ el('sign-out').addEventListener('click',()=>{
   sessionStorage.removeItem(sessionKey);el('threads').replaceChildren();renderThread(null);
   for(const id of ['overview-grid','overview-status','device-grid','monitor-grid','monitor-charts','monitor-samples','task-rows','active-jobs','performance-rows','management-archive-rows']) el(id).replaceChildren();
   el('prompt').value='';
+  comparison.clear();
+  comparison.update([],{});
+  modelCatalog.clear();
+  modelCatalog.update([]);
   apiCenter.clear();notice('');connected(false);
 });
 el('new-thread').addEventListener('click',()=>void selectThread(null));

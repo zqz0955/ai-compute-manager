@@ -1,6 +1,6 @@
-# AI Compute Manager v2.0.0-rc.4
+# AI Compute Manager v2.0.0-rc.5
 
-ACM 在 Windows 上提供私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
+ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
 
 這是 **V2.0 預發布版**。已核對的個人設備可以手動選擇或使用自動選擇。啟用兩台獨立設備後，可各跑一份 CPU 工作。GPU 僅支援個別合格的個人執行路徑。
 
@@ -20,10 +20,11 @@ $node = (Get-Command node).Source
 
 - [登入、設備、對話、私人 SSH 轉送及備份回滾](docs/V2-OPERATIONS.md)
 - [工作區與 V1 對照](docs/V2-WORKSPACE.md) · [API 與 OpenAPI](docs/API.md) · [架構](docs/ARCHITECTURE.md) · [支援矩陣](docs/COMPATIBILITY.md)
+- [V0.2 至 V2.0 功能對照](docs/V2-FEATURE-HISTORY.md) · [手機及私人 HTTPS](docs/V2-PRIVATE-HTTPS.md)
 - [唯讀基礎服務與模擬試用](docs/INSTALL.md) · [Jetson Agent](docs/AGENT-INSTALL.md)
 - [安全政策](SECURITY.md) · [授權與第三方元件](docs/LICENSE-REVIEW.md) · [版本紀錄](CHANGELOG.md)
 - [English](README.en.md)
 
-Windows 仍承接現有站點的已合格推論。Linux ARM64 候選支援工作區、唯讀設備接入及冷還原。Linux 推論交接、外網與手機尚待驗收。共用模型庫變更與 H3、H4、H5、CLEANUP 依各自守門處理。[Linux 控制器操作與回復](docs/V2-LINUX-CONTROLLER.md)
+Linux ARM64 參考部署已驗證常駐服務重開機、NX 與 Nano A 的個人 CPU 並行，以及 Windows 筆電經私人網路的行動熱點連線。手機私人 HTTPS 和 Linux GPU 需要各自驗收。共用模型庫變更與 H3、H4、H5、CLEANUP 依各自守門處理。[Linux 控制器操作與回復](docs/V2-LINUX-CONTROLLER.md)
 
 ACM 專案原創且可授權的檔案採 [Apache-2.0](LICENSE)。安裝檔不含 Node.js、Ollama、模型及私人站點資料。

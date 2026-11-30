@@ -1,17 +1,98 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {request as httpRequest} from 'node:http';
+import {createServer,request as httpRequest} from 'node:http';
+import {execFile} from 'node:child_process';
 import {existsSync,readFileSync} from 'node:fs';
+import {chmod} from 'node:fs/promises';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {pinPath} from '../tools/lock.mjs';
 import {createPersonalReservations} from '../src/personal-reservations.mjs';
 import {fail} from '../src/api-error.mjs';
 import test from 'node:test';
 import {createHttpApp} from '../src/http-app.mjs';
 import {createPersonalApi} from '../src/personal-api.mjs';
-import {openPersonalStore} from '../src/personal-store.mjs';
+import {inspectPersonalDatabase,openPersonalStore} from '../src/personal-store.mjs';
+import {openSshBackend} from '../src/personal-ssh.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
 import {digest} from '../tools/files.mjs';
+import {validateConfig} from '../tools/config.mjs';
+
+test('私人 HTTPS 保留來源、鑑權與本機維護入口的限制',async t=>{
+  const privateWorkspaceOrigin='https://workspace.example.test:8443';
+  const host=new URL(privateWorkspaceOrigin).host;
+  const base={version:1,mode:'read-only',port:8793,nodes:[],dataDir:'./data',tokenFile:'./tokens.json',maxConcurrent:2,personal:true};
+  assert.equal(validateConfig({...base,privateWorkspaceOrigin}).privateWorkspaceOrigin,privateWorkspaceOrigin);
+  for(const value of ['http://workspace.example.test',privateWorkspaceOrigin+'/personal','https://user@workspace.example.test','*']){
+    assert.throws(()=>validateConfig({...base,privateWorkspaceOrigin:value}),/INVALID_PRIVATE_WORKSPACE_ORIGIN/);
+  }
+  assert.throws(()=>validateConfig({...base,personal:undefined,privateWorkspaceOrigin}),/INVALID_INSTALLATION_CONFIG/);
+  const secret='a'.repeat(43);
+  const token={id:'private-reader',sha256:digest(secret),scopes:['personal:read','manage:read'],expiresAt:Date.now()+60000};
+  const controller={nodes:()=>[],models:()=>[],snapshot:()=>({nodes:[],jobs:[],locks:[],events:[]})};
+  const personal={owns:path=>path==='/acm/v2/threads',handle({token,requireScope,json}){
+    requireScope(token,'personal:read');
+    json(200,{threads:[]});
+  }};
+  const server=createHttpApp({controller,mode:'read-only',personal,tokens:[token],privateWorkspaceOrigin,telemetry:{history:()=>[]}});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
+  const port=server.address().port;
+  const call=(path,headers={},method='GET')=>new Promise((resolve,reject)=>{
+    const req=httpRequest({host:'127.0.0.1',port,path,headers,method},res=>{res.resume();res.once('end',()=>resolve(res.statusCode));});
+    req.once('error',reject);
+    req.end();
+  });
+  const remote={host,origin:privateWorkspaceOrigin,'sec-fetch-site':'same-origin'};
+  const authorized={...remote,authorization:'Bearer '+secret};
+  assert.equal(await call('/personal',remote),200);
+  assert.equal(await call('/personal'),200);
+  assert.equal(await call('/personal',{host:'unverified.example.test','x-forwarded-host':host}),403);
+  assert.equal(await call('/personal',{...remote,origin:'http://'+host}),403);
+  assert.equal(await call('/personal',{...remote,'sec-fetch-site':'cross-site'}),403);
+  assert.equal(await call('/acm/v2/threads',remote),401);
+  assert.equal(await call('/acm/v2/threads',authorized),200);
+  assert.equal(await call('/acm/v1/health',authorized),200);
+  for(const path of ['/acm/v2/local-session','/acm/v2/browser-ticket','/acm/v2/stop','/acm/v1/telemetry/snapshot']){
+    assert.equal(await call(path,authorized,'POST'),404);
+  }
+});
+
+test('Linux 監控設定持續拒絕派送，常駐設定要求獨立身分並保留待清場標記',
+  {skip:process.platform!=='linux'},async t=>{
+    const fixture=await createWorkspaceFixture('jcm-resident-',['pending.json']);
+    t.after(()=>fixture.clean());
+    const file=async(name,contents)=>{
+      const path=await fixture.createFile(name,contents);
+      await chmod(path,0o600);
+      return path;
+    };
+    const key=await file('nx.key','native site fixture');
+    const knownHosts=await file('known_hosts','no live authentication in this test');
+    const common={sshSha256:digest(readFileSync('/usr/bin/ssh')),knownHosts,knownSha256:digest(readFileSync(knownHosts))};
+    const model='fixture-cpu', modelDigest='a'.repeat(64);
+    const fixtureIp=last=>[192,168,0,last].join('.');
+    const node={id:'nx',name:'fixture NX',ip:fixtureIp(12),user:'fixture',ollamaHost:'127.0.0.1',
+      memoryKiB:8388608,models:{[model]:modelDigest},machineSha256:'b'.repeat(64)};
+    const site=async(name,value)=>openSshBackend(await file(name,JSON.stringify(value)));
+    const previous=await site('monitoring.json',{version:2,...common,key,nodes:[node]});
+    await assert.rejects(previous.generate({device:'nx',model}),{code:'LINUX_PERSONAL_CUTOVER_REQUIRED'});
+    const resident={version:3,...common,pending:join(fixture.root,'pending.json')};
+    const worker={...node,key,revocationSha256:'c'.repeat(64)};
+    await assert.rejects(site('missing-authority.json',{...resident,nodes:[{...node,key}]}),{code:'PERSONAL_SITE_UNAVAILABLE'});
+    await assert.rejects(site('shared-key.json',{...resident,nodes:[worker,
+      {...worker,id:'nano',ip:fixtureIp(13),machineSha256:'d'.repeat(64)}]}),{code:'PERSONAL_SITE_UNAVAILABLE'});
+    const nano={...worker,id:'nano',ip:fixtureIp(13),ollamaHost:fixtureIp(13),machineSha256:'d'.repeat(64)};
+    assert.equal((await site('nano-private.json',{...resident,nodes:[nano]})).hold(),null);
+    await assert.rejects(site('other-address.json',{...resident,nodes:[{...nano,ollamaHost:fixtureIp(14)}]}),
+      {code:'PERSONAL_SITE_UNAVAILABLE'});
+    const cpu=await site('resident.json',{...resident,nodes:[worker]});
+    assert.equal(cpu.hold(),null);
+    await assert.rejects(cpu.generate({device:'nx',model,processor:'gpu'}),{code:'GPU_OFFLOAD_UNVERIFIED'});
+    await file('pending.json','{}');
+    await assert.rejects(cpu.generate({device:'nx',model}),{code:'PERSONAL_PENDING_HOLD'});
+  });
 
 test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工作及正確回報模型資格',async t=>{
   const fixture=await createWorkspaceFixture('jcm-personal-', ['personal.sqlite','personal.sqlite-journal']);
@@ -28,10 +109,12 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   let paired=false;
   const backend={
     maxParallel:2,
+    async modelDisk(){return 9*1024**2;},
     async devices(){
       const model={name:'demo:2b',eligible:true,maxContext:8192,maxOutput:1024};
       const nx={id:'nx',label:'NX',status:'ONLINE',models:[{...model,gpu:{available:true,maxContext:4096,maxOutput:512}}]};
-      return paired?[nx,{id:'nano-a',status:'ONLINE',models:[{...model,maxContext:4096,maxOutput:512}]}]:[nx];
+      return paired?[nx,{id:'nano-a',status:'ONLINE',models:[{...model,maxContext:4096,maxOutput:512},
+        {...model,name:'org/demo:2b',maxContext:4096,maxOutput:512}]}]:[nx];
     },
     async generate(job,delta){
       calls.push(job);
@@ -47,7 +130,12 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
       return {output:job.messages.at(-1).content==='並行'?'測試後續':'測試',finishReason:'stop',usage:{prompt_tokens:12,completion_tokens:2,total_tokens:14},tokensPerSecond:2};
     }
   };
-  personal=createPersonalApi({store,backend});
+  const catalog={
+    async discover(query){assert.equal(query,'輕量模型');return {models:[],sources:[]};},
+    async resolve(name,options){assert.equal(name,'demo:2b');assert.equal(options.fresh,true);
+      return {name,size:1024**3,digest:'d'.repeat(64),license:'Apache-2.0',installable:true};}
+  };
+  personal=createPersonalApi({store,backend,catalog});
   const auth=(id,scopes)=>({id,sha256:digest(id.repeat(43)),scopes,expiresAt:Date.now()+60_000});
   server=createHttpApp({controller:{},mode:'read-only',personal,tokens:[
     auth('u',['personal:run','personal:read']),auth('v',['manage:read']),auth('w',['personal:run']),auth('x',['personal:run'])
@@ -63,6 +151,15 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   assert.deepEqual((await models.json()).data.map(row=>row.id),['nx/demo:2b']);
   assert.equal((await request('/v1/models','v')).status,403);
   assert.equal((await request('/acm/v2/threads','w')).status,403);
+  const catalogBase='/acm/v2/model-catalog/';
+  assert.equal((await request(catalogBase+'search','w',{query:'輕量模型',source:'all'})).status,403);
+  assert.equal((await request(catalogBase+'search','u',{query:'輕量模型',source:'all'})).status,200);
+  assert.equal((await request(catalogBase+'preflight','u',{device:'nx',model:['demo:2b']})).status,400);
+  const plan=await (await request(catalogBase+'preflight','u',{device:'nx',model:'demo:2b'})).json();
+  assert.equal(plan.writeStatus,'DEVICE_MAINTENANCE_REQUIRED');
+  assert.equal(plan.diskKiB,9*1024**2);
+  assert.equal(plan.requiredDiskKiB,3*1024**2);
+  assert.ok(plan.reasons.some(reason=>reason.includes('RAM')));
   const thread=(await (await request('/acm/v2/threads','u',{title:'測試對話'})).json()).id;
   const path='/acm/v2/threads/'+thread+'/turns';
   const first=await request(path,'u',{device:'nx',model:'demo:2b',content:'第一題'});
@@ -197,6 +294,90 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   assert.match(ended,/JOB_CANCELLED/);
   assert.doesNotMatch(ended,/後續|\[DONE\]/);
   assert.match(await nano.text(),/\[DONE\]/);
+
+  const comparisons='/acm/v2/comparisons';
+  assert.equal((await request(comparisons,'w',{title:'並列模型'})).status,403);
+  const pair=await (await request(comparisons,'u',{title:'並列模型'})).json();
+  assert.notEqual(pair.left_thread,pair.right_thread);
+  assert.deepEqual((await (await request(comparisons)).json()).comparisons,[pair]);
+  const lane=(id,device,model,content='並行')=>request('/acm/v2/threads/'+id+'/turns','u',{device,model,content,processor:'cpu'});
+  const [left,right]=await Promise.all([lane(pair.left_thread,'nx','demo:2b'),lane(pair.right_thread,'nano-a','org/demo:2b')]);
+  assert.equal(left.headers.get('x-acm-device'),'nx');
+  assert.equal(right.headers.get('x-acm-device'),'nano-a');
+  assert.equal((await request('/acm/v2/jobs/'+left.headers.get('x-acm-job-id')+'/cancel','u',undefined,'POST')).status,202);
+  assert.equal(waiters.get('nano-a').signal.aborted,false);
+  for(const item of waiters.values()) item.resolve();
+  assert.match(await left.text(),/JOB_CANCELLED/);
+  assert.match(await right.text(),/\[DONE\]/);
+  const leftView=await (await request('/acm/v2/threads/'+pair.left_thread)).json();
+  const rightView=await (await request('/acm/v2/threads/'+pair.right_thread)).json();
+  assert.equal(leftView.turns[0].error,'JOB_CANCELLED');
+  assert.equal(rightView.turns[0].metrics.tokensPerSecond,2);
+  const scoped=await request(chat,'w',{model:'nano-a/org/demo:2b',messages:[{role:'user',content:'namespace'}]});
+  assert.equal(scoped.status,200);
+  assert.equal((await scoped.json()).model,'nano-a/org/demo:2b');
+});
+
+test('Ollama 標準 tags 以 show 補齊能力，派送拒絕名稱或內容變更',
+  {skip:process.platform==='win32'&&!process.env.ACM_TEST_PYTHON},async t=>{
+  const name='org/sample:2b',digest='b'.repeat(64),size=100;
+  let tagReads=0,showReads=0,change=false,remote=false;
+  const server=createServer(async(req,res)=>{
+    if(req.url==='/api/tags'){
+      tagReads++;
+      res.end(JSON.stringify({models:[{name,digest:change&&tagReads===2?'c'.repeat(64):digest,size,details:{family:'llama'}}]}));
+    }else if(req.url==='/api/show'&&req.method==='POST'){
+      const chunks=[];
+      for await(const part of req) chunks.push(part);
+      assert.deepEqual(JSON.parse(Buffer.concat(chunks)),{model:name});showReads++;
+      res.end(JSON.stringify({capabilities:['completion'],model_info:{'general.architecture':'llama','llama.context_length':4096},
+        ...(remote?{remote_host:'https://cloud.example.test'}:{})}));
+    }else{res.writeHead(404);res.end();}
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
+  const source=readFileSync(new URL('../src/personal-ollama-metadata.py',import.meta.url),'utf8');
+  const worker=(pins,...extra)=>new Promise(resolve=>{
+    tagReads=0;showReads=0;
+    execFile(process.env.ACM_TEST_PYTHON??'python3',['-I','-B','-c',source,'127.0.0.1:'+server.address().port,
+      JSON.stringify(pins),...extra],{timeout:8000},(error,stdout)=>resolve({code:error?.code??0,stdout}));
+  });
+  const observed=await worker({[name]:digest});
+  assert.equal(observed.code,0);
+  assert.equal(JSON.parse(observed.stdout).models[0].details.context_length,4096);
+  assert.equal(showReads,1);
+  assert.equal((await worker({})).code,0);
+  assert.equal(showReads,0);
+  assert.equal((await worker({[name]:digest},name,String(size),'4096')).code,0);
+  change=true;
+  assert.equal((await worker({[name]:digest},name,String(size),'4096')).code,1);
+  change=false;remote=true;
+  assert.equal((await worker({[name]:digest},name,String(size),'4096')).code,1);
+});
+
+test('個人資料庫 v2 恢復舊對話並在 v3 保留雙軌配對',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-paired-migration-',['personal.sqlite','personal.sqlite-journal']);
+  t.after(()=>fixture.clean());
+  const path=join(fixture.root,'personal.sqlite');
+  const sample=openPersonalStore(fixture.root);
+  const old=sample.createThread('既有對話');
+  const run=sample.begin({thread:old.id,device:'nx',model:'demo:2b',prompt:'原問題'});
+  sample.finish(run.id,'SUCCEEDED','原答案',null,null);
+  sample.close();
+  const legacy=new DatabaseSync(path);
+  try{legacy.exec('DROP TABLE comparisons; PRAGMA user_version=2;');}finally{legacy.close();}
+  assert.equal(inspectPersonalDatabase(path).version,2);
+  const migrated=openPersonalStore(fixture.root);
+  const pair=migrated.createComparison('雙軌紀錄');
+  migrated.close();
+  assert.equal(inspectPersonalDatabase(path).version,3);
+  const reopened=openPersonalStore(fixture.root);
+  try{
+    assert.equal(reopened.thread(old.id).turns[0].output,'原答案');
+    assert.deepEqual(reopened.comparisons().map(row=>({...row})),[pair]);
+    assert.equal(reopened.thread(pair.left_thread).title,'雙軌紀錄 [A]');
+    assert.equal(reopened.thread(pair.right_thread).title,'雙軌紀錄 [B]');
+  }finally{reopened.close();}
 });
 
 test('雙設備排他標記保留至全部清場，清場不明後重啟仍拒絕',async t=>{

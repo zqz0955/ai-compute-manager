@@ -1,13 +1,15 @@
 import {randomBytes} from 'node:crypto';
 import {fail,publicError} from './api-error.mjs';
-import {contexts,maximumOutput,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages,contextBaseOverhead,contextMessageOverhead} from './personal-limits.mjs';
+import {contexts,maximumOutput,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages,contextBaseOverhead,contextMessageOverhead,personalModelId,memoryFloorKiB} from './personal-limits.mjs';
 import {complete,createCompletionStream,hasKeys,personalBodyLimit} from './inference-http.mjs';
 import {placePersonal} from './personal-placement.mjs';
+import {createCatalog} from './model-catalog.mjs';
 
 const threadPath=/^\/acm\/v2\/threads\/([0-9a-f-]{36})(\/turns)?$/;
+const dualPath='/acm/v2/comparisons';
+const catalogPath='/acm/v2/model-catalog/';
 const cancelPath=/^\/acm\/v2\/jobs\/([0-9a-f-]{36})\/cancel$/;
 const devicePattern=/^[a-z][a-z0-9-]{0,23}$/;
-const modelPattern=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const text=(value,bytes)=>typeof value==='string'&&value.isWellFormed()&&value.trim()&&Buffer.byteLength(value)<=bytes;
 const contextCost=messages=>messages.reduce((sum,row)=>sum+Buffer.byteLength(row.content)+contextMessageOverhead,contextBaseOverhead);
 const params=['processor','temperature','top_p','context','max_tokens','max_completion_tokens','stream','stream_options'];
@@ -27,7 +29,7 @@ const emptyBackend={
   generate:async()=>{throw fail('PERSONAL_SITE_UNAVAILABLE');}
 };
 
-export function createPersonalApi({store,backend=emptyBackend,keys,requestStop}){
+export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,catalog=createCatalog()}){
   const active=new Map();
   const limit=backend.maxParallel??1;
   let stopping=false;
@@ -122,6 +124,52 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
       get('personal:read');
       return json(200,{tasks:store.tasks()});
     }
+    if(path===dualPath){
+      if(req.method==='POST'){
+        requireScope(token,'personal:run');
+        const body=await post('personal:read');
+        if(!hasKeys(body,['title'])||!text(body.title,140)) throw fail('BAD_REQUEST');
+        if(limit!==2) throw fail('BUSY');
+        return json(201,store.createComparison(body.title.trim()));
+      }
+      get('personal:read');
+      return json(200,{comparisons:store.comparisons()});
+    }
+    if(path===catalogPath+'search'){
+      const body=await post('personal:read');
+      if(!hasKeys(body,['query','source'])||typeof body.query!=='string'||body.query.length>120||
+        /[\u0000-\u001f\u007f]/.test(body.query)||!['all','ollama','huggingface'].includes(body.source)) throw fail('BAD_REQUEST');
+      const result=await catalog.discover(body.query,{source:body.source});
+      recheck();
+      return json(200,result);
+    }
+    if(path===catalogPath+'preflight'){
+      const body=await post('personal:read');
+      if(!hasKeys(body,['device','model','revision'])||typeof body.device!=='string'||!devicePattern.test(body.device)||
+        typeof body.model!=='string'||!personalModelId.test(body.model)||
+        (body.model.startsWith('hf.co/')?typeof body.revision!=='string'||!/^[0-9a-f]{40}$/.test(body.revision):body.revision!==undefined))
+        throw fail('BAD_REQUEST');
+      const device=(await backend.devices()).find(row=>row.id===body.device);
+      if(!device) throw fail('NOT_FOUND');
+      let model;
+      try{model=await catalog.resolve(body.model,{fresh:true,revision:body.revision});}
+      catch(error){throw fail(error.code==='CATALOG_NOT_FOUND'?'NOT_FOUND':error.status===400?'BAD_REQUEST':'CATALOG_UNAVAILABLE');}
+      const existing=device.models.find(row=>row.name.toLowerCase()===model.name.toLowerCase());
+      const size=Number.isSafeInteger(model.size)&&model.size>0?model.size:null;
+      const installed=Boolean(existing&&existing.digest===model.digest&&existing.size===size);
+      const availableKiB=device.status==='ONLINE'?device.metrics?.availableKiB??null:null;
+      const diskKiB=device.status==='ONLINE'&&!active.size?await backend.modelDisk?.(device.id)??null:null;
+      const requiredRamKiB=size===null?null:memoryFloorKiB(size,2048,0);
+      const requiredDiskKiB=size===null?null:2*Math.ceil(size/1024)+1024**2;
+      const reasons=[];
+      if(!model.installable||!size||!model.digest) reasons.push('模型來源、格式或內容尚待核對。');
+      if(existing&&!installed) reasons.push('同名模型內容不同，保留目前模型。');
+      if(!requiredRamKiB||availableKiB===null||availableKiB<requiredRamKiB) reasons.push('可用 RAM 不足或未知。');
+      if(!installed&&(!requiredDiskKiB||diskKiB===null||diskKiB<requiredDiskKiB)) reasons.push('模型庫所在磁區空間不足或未知。');
+      recheck();
+      return json(200,{device:device.id,model:model.name,digest:model.digest??null,size,installed,license:model.license,
+        minimumVersion:model.minimumVersion??null,availableKiB,requiredRamKiB,diskKiB,requiredDiskKiB,reasons,writeStatus:'DEVICE_MAINTENANCE_REQUIRED'});
+    }
     if(path==='/acm/v2/threads'){
       if(req.method==='POST'){
         const body=await post('personal:read');
@@ -140,7 +188,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
       })));
       const groups=new Map();
       for(const row of data){
-        const name=row.id.split('/')[1];
+        const name=row.id.slice(row.id.indexOf('/')+1);
         groups.set(name,[...(groups.get(name)??[]),row]);
       }
       for(const [name,choices] of groups)
@@ -186,9 +234,11 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
       !Number.isFinite(topP)||topP<=0||topP>1 ||
       !Number.isFinite(temperature)||temperature<0||temperature>1||
       typeof body.model!=='string') throw fail('BAD_REQUEST');
-    const [requestedDevice,model,...extra]=thread?[body.device,body.model]:body.model.split('/');
-    if(extra.length||typeof requestedDevice!=='string'||!devicePattern.test(requestedDevice)||
-      typeof model!=='string'||!modelPattern.test(model)) throw fail('MODEL_UNAVAILABLE');
+    const separator=body.model.indexOf('/');
+    const [requestedDevice,model]=thread?[body.device,body.model]:separator<0?[]:
+      [body.model.slice(0,separator),body.model.slice(separator+1)];
+    if(typeof requestedDevice!=='string'||!devicePattern.test(requestedDevice)||
+      typeof model!=='string'||!personalModelId.test(model)) throw fail('MODEL_UNAVAILABLE');
     if(thread){
       if(!store.hasThread(thread)) throw fail('NOT_FOUND');
       if(!text(body.content,8192)) throw fail('BAD_REQUEST');
@@ -237,6 +287,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop})
       if(sse) setStream(sse);
       let canSend=true, result;
       try {
+        // 對話送出的暫定角色會帶回工作 ID，讓使用者在首個文字片段前也能停止。
+        if(thread) sse?.start();
         result=await backend.generate({device,model,messages,digest:row.digest,...parameters,signal:controller.signal},fragment=>{
           activity.fragments++;
           if(!sse||res.destroyed||!canSend||controller.signal.aborted) return;

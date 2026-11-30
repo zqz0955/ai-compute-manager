@@ -47,6 +47,7 @@ const errors = {
   OLLAMA_MODEL_MISMATCH:[502,'Ollama 回應的模型與選擇不符'],
   OLLAMA_INCOMPLETE:[502,'Ollama 連線缺少完成旗標'],
   OLLAMA_RESPONSE:[502,'Ollama 回應格式不符'],
+  CATALOG_UNAVAILABLE:[502,'目前無法核對官方模型目錄'],
   OLLAMA_UPSTREAM:[502,'Ollama 回報推論失敗'],
   OLLAMA_HTTP:[502,'Ollama HTTP 請求失敗'],
   SSH_OUTPUT_LIMIT:[502,'SSH 回應超出限制'],
