@@ -36,6 +36,12 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
   let stopping=false;
   const tickets=new Map();
   const installations=new Map();
+  const targets=(devices,size)=>devices.filter(node=>node.privateModels).map(node=>{
+    const {freeBytes,reserveBytes,quotaBytes,allocatedBytes,memoryFloorKiB:floor}=node.privateModels;
+    const availableKiB=node.metrics?.availableKiB??null,requiredKiB=memoryFloorKiB(size,contexts[0],floor);
+    return {id:node.id,label:node.label,status:node.status,availableKiB,requiredKiB,
+      fitsDisk:freeBytes>=size+reserveBytes&&quotaBytes>=allocatedBytes+size};
+  });
   const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||Boolean(keys&&path==='/v1/acm-connection');
   const handle=async({req,res,path,search,token,local,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
     const match=threadPath.exec(path);
@@ -68,16 +74,14 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       if(req.method==='GET'){
         get('personal:read');
         const state=library?.list()??{enabled:false,configured:libraryConfigured,limits:modelLibraryLimits,jobs:[]};
-        const devices=(await backend.devices()).filter(node=>node.privateModels).map(node=>({
+        const nodes=await backend.devices();
+        const devices=nodes.filter(node=>node.privateModels).map(node=>({
           id:node.id,label:node.label,status:node.status,availableKiB:node.metrics?.availableKiB??null,...node.privateModels,
           models:node.models.filter(row=>row.managed).map(row=>({name:row.name,digest:row.digest,eligible:row.eligible,
             reason:row.reason,maxContext:row.maxContext,maxOutput:row.maxOutput})),
           installation:installations.get(node.id)?.view??null
         }));
-        const jobs=state.jobs.map(job=>({...job,targets:job.state==='READY'?devices.map(device=>({
-          id:device.id,requiredKiB:memoryFloorKiB(job.size,contexts[0],device.memoryFloorKiB),
-          fitsDisk:device.freeBytes>=job.size+device.reserveBytes&&device.quotaBytes>=device.allocatedBytes+job.size
-        })):[]}));
+        const jobs=state.jobs.map(job=>({...job,targets:job.state==='READY'?targets(nodes,job.size):[]}));
         recheck();
         return json(200,{...state,jobs,devices});
       }
@@ -87,10 +91,12 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       if(body?.action==='plan'&&hasKeys(body,['action','name'])&&typeof body.name==='string'&&personalModelId.test(body.name)&&!body.name.includes('/')){
         let model;
         try{model=await catalog.resolve(body.name,{fresh:true});}catch{throw fail('CATALOG_UNAVAILABLE');}
-        recheck();
         if(!model.installable||!Number.isSafeInteger(model.size)||model.size<1||model.size>library.list().limits.maxModelBytes)
           throw fail('MODEL_DOWNLOAD_CHANGED');
-        return json(200,{name:model.name,digest:model.digest,size:model.size,license:model.license,minimumVersion:model.minimumVersion});
+        const choices=targets(await backend.devices(),model.size);
+        recheck();
+        return json(200,{name:model.name,digest:model.digest,size:model.size,license:model.license,minimumVersion:model.minimumVersion,
+          targets:choices});
       }
       if(body?.action==='start'&&hasKeys(body,['action','name','digest','maxBytes','confirmed'])&&body.confirmed===true)
         return json(202,await library.start(body,recheck));

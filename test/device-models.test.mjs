@@ -99,7 +99,8 @@ test('only an owner can assign verified models to a provisioned device',async t=
   const limits={maxModelBytes:1024**3,maxEntries:4,maxTotalBytes:1024**3};
   const library={list:()=>({jobs:[model],limits}),install:(_id,dispatch)=>dispatch(model,[],new AbortController().signal)};
   const backend={devices:async()=>[node],changeModel:async (...args)=>{calls.push(args);return pending.promise;}};
-  const personal=createPersonalApi({library,backend,store:{close(){}}});
+  const catalog={resolve:async name=>({...model,name,installable:true,license:'Apache-2.0'})};
+  const personal=createPersonalApi({library,backend,catalog,store:{close(){}}});
   const tokens=[['o',['personal:read','personal:stop']],['r',['personal:read']],['k',['personal:run']]]
     .map(([id,scopes])=>({id,scopes,sha256:digest(id.repeat(43)),expiresAt:Date.now()+60000}));
   const server=createHttpApp({controller:{},mode:'read-only',personal,tokens});
@@ -119,6 +120,10 @@ test('only an owner can assign verified models to a provisioned device',async t=
   assert.equal((await request('o',{...install,confirmed:false})).status,400);
   assert.equal((await request('o',{...install,device:'wrong'})).status,503);
   assert.equal(calls.length,0);
+  const plan=await (await request('o',{action:'plan',name:model.name})).json();
+  assert.equal(plan.targets[0].id,'worker');
+  assert.equal(plan.targets[0].fitsDisk,true);
+  assert.ok(plan.targets[0].availableKiB>=plan.targets[0].requiredKiB);
   assert.equal((await request('o',install)).status,202);
   const current=await (await request('o')).json();
   assert.equal(current.devices[0].installation.state,'INSTALLING');

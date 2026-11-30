@@ -3,6 +3,8 @@ export function createModelLibrary({el,node,get,post,gib}){
   const tag=el('library-tag'),form=el('library-download'),check=el('library-check');
   const devices=el('library-devices');
   let generation=0,state=null,reading=false,busy=false;
+  let preferred=null;
+  const fits=target=>target.fitsDisk&&target.availableKiB>=target.requiredKiB&&target.status==='ONLINE';
   const controls=()=>{check.disabled=!state?.enabled||!!state.active||busy;};
 
   async function refresh(){
@@ -36,14 +38,16 @@ export function createModelLibrary({el,node,get,post,gib}){
             item.append(progress,' ',node('span',result.verifying?'設備正在驗證模型。':'正在傳輸模型。'));
             if(!result.verifying) item.append(' ',action(row,'取消安裝','cancel'));
           }
-          for(const target of row.targets??[]){
+          const planned=preferred?.digest===row.digest?preferred.device:null;
+          const targets=[...(row.targets??[])].sort((a,b)=>Number(b.id===planned)-Number(a.id===planned));
+          for(const target of targets){
             const device=result.devices.find(device=>device.id===target.id);
             if(!device||device.models.some(model=>model.digest===row.digest)||
               device.unavailable?.some(model=>model.digest===row.digest)) continue;
-            const fits=target.fitsDisk&&device.availableKiB>=target.requiredKiB&&device.status==='ONLINE';
             const button=action(row,'安裝到 '+device.label,'install',device);
-            button.disabled=!fits||!!result.active;
-            if(!fits) button.title='磁碟、RAM 或設備狀態未符合目前安裝條件';
+            button.disabled=!fits(target)||!!result.active;
+            if(!fits(target)) button.title='磁碟、RAM 或設備狀態未符合目前安裝條件';
+            if(planned===target.id) button.classList.add('primary');
             item.append(' ',button);
           }
           if(!result.active&&row.state==='INCOMPLETE') item.append(action(row,'核對並接續','resume'),' ');
@@ -101,13 +105,21 @@ export function createModelLibrary({el,node,get,post,gib}){
       const result=await post(path,{action:'plan',name:tag.value.trim()});
       if(epoch!==generation) return;
       const button=node('button','確認下載');button.type='button';
+      const assignment=node('label','預計安裝設備');
+      const device=node('select');
+      const archive=node('option','先保留在工作區');archive.value='';device.append(archive);
+      for(const target of result.targets??[]){
+        const option=node('option',target.label+(fits(target)?'':' · 容量或連線未就緒'));
+        option.value=target.id;option.disabled=!fits(target);device.append(option);
+      }
+      assignment.append(device);
       plan.replaceChildren(node('p',result.name+' · '+gib(result.size)+' · 授權 '+result.license),
-        node('p','SHA-256 '+result.digest,'muted'),button);
+        node('p','SHA-256 '+result.digest,'muted'),...(device.options.length>1?[assignment]:[]),button);
       button.onclick=async()=>{
         button.disabled=true;
         try{
           await post(path,{action:'start',name:result.name,digest:result.digest,maxBytes:result.size,confirmed:true});
-          if(epoch===generation){plan.replaceChildren();await refresh();}
+          if(epoch===generation){preferred={digest:result.digest,device:device.value};plan.replaceChildren();await refresh();}
         }catch(error){if(epoch===generation) plan.textContent=error.message;}
       };
     }catch(error){if(epoch===generation) plan.textContent=error.message;}
@@ -115,5 +127,5 @@ export function createModelLibrary({el,node,get,post,gib}){
   };
   tag.oninput=()=>plan.replaceChildren();
   return {refresh,poll(){if(state?.active) void refresh();},
-    clear(){generation++;state=null;form.reset();status.textContent='';plan.replaceChildren();jobs.replaceChildren();devices.replaceChildren();controls();}};
+    clear(){generation++;state=null;preferred=null;form.reset();status.textContent='';plan.replaceChildren();jobs.replaceChildren();devices.replaceChildren();controls();}};
 }
