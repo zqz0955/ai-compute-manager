@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {setTimeout} from 'node:timers/promises';
+import {mkdirSync,renameSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
 import {digest} from '../tools/files.mjs';
@@ -72,6 +73,8 @@ test('model library refuses drift, cancels, verifies downloads, resumes intact l
     await fixture.clean();
   });
   assert.throws(()=>openModelLibrary(root,{catalog}),/INSTALLATION_LOCKED/);
+  mkdirSync(join(root,'.creating-'+identity),{mode:0o700});
+  assert.deepEqual(library.list().jobs,[]);
   await assert.rejects(library.start({...plan,digest:'1'.repeat(64)}),{code:'MODEL_DOWNLOAD_CHANGED'});
   await assert.rejects(library.start({...plan,maxBytes:plan.maxBytes-1}),{code:'MODEL_DOWNLOAD_CHANGED'});
   assert.equal(layersRead,0);
@@ -89,9 +92,16 @@ test('model library refuses drift, cancels, verifies downloads, resumes intact l
   assert.equal((await wait(library,'READY')).received,plan.maxBytes);
   assert.equal(configReads-before,1); // 只重查官方設定，不重新下載已核對的本機設定層。
   assert.equal((await library.start(plan)).state,'READY');
+  unlinkSync(join(root,identity,weightName));
+  assert.equal((await wait(library,'INCOMPLETE')).failure,'MISMATCH');
+  assert.equal((await library.start(plan)).state,'DOWNLOADING');
+  assert.equal((await wait(library,'READY')).received,plan.maxBytes);
   const store=join(fixture.root,'store');
   assert.equal(installLibraryModel(root,identity,store).status,'MODEL_INSTALLED_PRIVATE');
   assert.throws(()=>installLibraryModel(root,identity,store),{code:'CONFLICT'});
+  renameSync(join(root,identity),join(root,'.removing-'+identity));
+  assert.equal((await wait(library,'REMOVAL_PENDING')).state,'REMOVAL_PENDING');
+  await assert.rejects(library.start(plan),{code:'CONFLICT'});
   assert.equal(library.remove(identity).state,'REMOVED');
   assert.deepEqual(library.list().jobs,[]);
 });

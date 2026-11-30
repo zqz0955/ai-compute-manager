@@ -38,24 +38,32 @@ function openDirectory(path){
   return {root,release};
 }
 
-function bundle(root,digest){
+function bundle(root,digest,removing=false){
   if(typeof digest!=='string'||!hex.test(digest)) throw fail('BAD_REQUEST');
   assertPinned(root);
-  const dir=pinPath(join(root.path,digest),'directory');
+  const dir=pinPath(join(root.path,removing?'.removing-'+digest:digest),'directory');
   const record=readJson(join(dir.path,'record.json')).value;
   if(record?.digest!==digest||typeof record.name!=='string'||!modelTag.test(record.name)||record.name.includes('..')||
      !Number.isSafeInteger(record.size)||record.size<=0||record.size>modelLibraryLimits.maxModelBytes||
      !Number.isSafeInteger(record.createdAt)||typeof record.license!=='string'||record.license.length>80)
     throw fail('MODEL_LIBRARY_UNAVAILABLE');
-  const ready=existsSync(join(dir.path,'ready.json'));
-  if(ready){
-    const completion=readJson(join(dir.path,'ready.json')).value;
-    if(completion?.digest!==digest||completion?.size!==record.size) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+  let ready=false;
+  const receipt=join(dir.path,'ready.json');
+  const published=!removing&&existsSync(receipt);
+  if(published){
+    try{
+      const completion=readJson(receipt).value;
+      ready=completion?.digest===digest&&completion?.size===record.size&&inspectManifest(dir,record).layers.every(item=>{
+        return pinPath(join(dir.path,blob(item)),'file').id.size===BigInt(item.size);
+      });
+    }catch{ /* 安裝仍會逐層重驗；這裡只顯示已確認的本機狀態。 */ }
   }
   const failurePath=join(dir.path,'failure.json');
-  const failure=existsSync(failurePath)?readJson(failurePath).value?.reason:null;
+  let failure;
+  try{if(existsSync(failurePath)) failure=readJson(failurePath).value?.reason;}
+  catch{ /* 下載狀態可依模型層重建，不依賴最近一筆錯誤。 */ }
   return {dir,record:{name:record.name,digest,size:record.size,license:record.license,createdAt:record.createdAt},ready,
-    failure:['CANCELLED','MISMATCH','DOWNLOAD_FAILED'].includes(failure)?failure:null};
+    failure:published&&!ready?'MISMATCH':['CANCELLED','MISMATCH','DOWNLOAD_FAILED'].includes(failure)?failure:null,removing};
 }
 
 function inspectManifest(dir,record){
@@ -134,12 +142,17 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
   function entries(){
     assertPinned(root);
     const names=readdirSync(root.path).filter(name=>name!==libraryMarker&&name!=='maintenance.lock');
-    if(names.length>modelLibraryLimits.maxEntries) throw fail('MODEL_LIBRARY_UNAVAILABLE');
-    return names.map(name=>bundle(root,name));
+    if(names.some(name=>!hex.test(name)&&!/^\.(?:creating|removing)-[a-f0-9]{64}$/.test(name)))
+      throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    return names.filter(name=>!name.startsWith('.creating-')).flatMap(name=>{
+      if(hex.test(name)) return [bundle(root,name)];
+      const dir=pinPath(join(root.path,name),'directory');
+      return readdirSync(dir.path).length?[bundle(root,name.slice(10),true)]:[];
+    });
   }
   function list(){
-    return {enabled:true,limits:modelLibraryLimits,active:active?.digest??null,jobs:entries().map(({record,ready,failure})=>({
-      ...record,state:ready?'READY':active?.digest===record.digest?'DOWNLOADING':'INCOMPLETE',
+    return {enabled:true,limits:modelLibraryLimits,active:active?.digest??null,jobs:entries().map(({record,ready,failure,removing})=>({
+      ...record,state:removing?'REMOVAL_PENDING':ready?'READY':active?.digest===record.digest?'DOWNLOADING':'INCOMPLETE',
       received:ready?record.size:active?.digest===record.digest?active.received:null,
       failure:ready||active?.digest===record.digest?null:failure
     })).sort((a,b)=>b.createdAt-a.createdAt)};
@@ -177,6 +190,7 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
     try{
       const current=entries();
       const prior=current.find(({record})=>record.digest===digest);
+      if(prior?.removing) throw fail('CONFLICT');
       if(prior?.ready&&prior.record.name===name&&prior.record.size<=maxBytes) return {digest,state:'READY'};
       let model;
       try{model=await catalog.libraryModel(name);}catch{throw fail('CATALOG_UNAVAILABLE');}
@@ -191,21 +205,46 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
       let received=0;
       if(prior){
         inspectManifest(prior.dir,prior.record);
+        const stale=join(prior.dir.path,'ready.json');
+        if(existsSync(stale)){const pin=pinPath(stale,'file');assertPinned(pin);unlinkSync(pin.path);}
         for(const descriptor of model.approvedLayers){
           const path=join(prior.dir.path,blob(descriptor));
           if(!existsSync(path)) continue;
-          await verifyLocalLayer(path,descriptor,operation.controller.signal);
-          received+=descriptor.size;
+          const pin=pinPath(path,'file');
+          try{
+            await verifyLocalLayer(path,descriptor,operation.controller.signal);
+            received+=descriptor.size;
+          }catch(error){
+            if(error.code!=='MODEL_LAYER_MISMATCH') throw error;
+            check();operation.controller.signal.throwIfAborted();
+            assertPinned(pin);unlinkSync(pin.path);
+          }
         }
       }
       const fs=statfsSync(root.path,{bigint:true});
       if(fs.bavail*fs.bsize<BigInt(model.size-received+reserveBytes)) throw fail('MODEL_LIBRARY_FULL');
       check();
       operation.controller.signal.throwIfAborted();
-      const dir=prior?.dir??pinPath(createPrivateRoot(join(root.path,digest)),'directory');
+      let dir=prior?.dir;
       if(!prior){
-        writeNewJson(join(dir.path,'record.json'),{name,digest,size:model.size,license:model.license,createdAt:Date.now()});
-        writeFresh(join(dir.path,'manifest.json'),fd=>writeFileSync(fd,model.raw));
+        const staging=join(root.path,'.creating-'+digest),destination=join(root.path,digest);
+        const removed=join(root.path,'.removing-'+digest);
+        if(existsSync(removed)){
+          const empty=pinPath(removed,'directory');assertPinned(empty);rmdirSync(empty.path);
+        }
+        if(existsSync(staging)){
+          const existing=pinPath(staging,'directory'),names=readdirSync(staging);
+          if(names.some(file=>!['record.json','manifest.json'].includes(file))) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+          for(const name of names){const pin=pinPath(join(staging,name),'file');assertPinned(pin);unlinkSync(pin.path);}
+          assertPinned(existing);rmdirSync(staging);
+        }
+        const staged=pinPath(createPrivateRoot(staging),'directory');
+        writeNewJson(join(staging,'record.json'),{name,digest,size:model.size,license:model.license,createdAt:Date.now()});
+        writeFresh(join(staging,'manifest.json'),fd=>writeFileSync(fd,model.raw));
+        assertPinned(staged);
+        if(existsSync(destination)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+        renameSync(staging,destination);
+        dir=pinPath(destination,'directory');
       }
       operation.received=received;
       downloading=true;
@@ -232,14 +271,29 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
 
   function remove(digest){
     if(active) throw fail('BUSY');
+    if(typeof digest!=='string'||!hex.test(digest)) throw fail('BAD_REQUEST');
+    const retired=join(root.path,'.removing-'+digest);
     const item=entries().find(({record})=>record.digest===digest);
-    if(!item) throw fail('NOT_FOUND');
-    const {dir,record}=item;
+    if(!item){
+      if(!existsSync(retired)) throw fail('NOT_FOUND');
+      const empty=pinPath(retired,'directory');assertPinned(empty);rmdirSync(retired);
+      return {digest,state:'REMOVED'};
+    }
+    let {dir}=item;
+    const {record}=item;
     const manifests=existsSync(join(dir.path,'manifest.json'))?inspectManifest(dir,record).layers:[];
     const names=new Set(['record.json','manifest.json','ready.json','failure.json',...manifests.flatMap(item=>[blob(item),blob(item)+'.part'])]);
     const children=readdirSync(dir.path);
-    if(children.some(name=>!names.has(name))) throw fail('MODEL_LIBRARY_UNAVAILABLE');
-    const pins=children.map(name=>pinPath(join(dir.path,name),'file'));
+    if(children.some(name=>!names.has(name)&&!/^\.replacement-[a-f0-9-]{36}$/.test(name))) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    for(const name of children) pinPath(join(dir.path,name),'file');
+    if(!item.removing){
+      assertPinned(dir);
+      if(existsSync(retired)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+      renameSync(dir.path,retired);dir=pinPath(retired,'directory');
+    }
+    // 中斷後仍可從 manifest 核對待刪的模型層，最後才移除記錄。
+    const pins=[...children.filter(name=>name!=='manifest.json'&&name!=='record.json'),
+      ...['manifest.json','record.json'].filter(name=>children.includes(name))].map(name=>pinPath(join(dir.path,name),'file'));
     for(const pin of pins){assertPinned(dir);assertPinned(pin);unlinkSync(pin.path);}
     assertPinned(dir);
     rmdirSync(dir.path);

@@ -17,7 +17,7 @@ export function createModelLibrary({el,node,get,post,gib}){
       const focused=document.activeElement?.dataset.operation;
       jobs.replaceChildren(...result.jobs.map(row=>{
         const item=node('li'),running=row.state==='DOWNLOADING';
-        const label={READY:'已驗證',DOWNLOADING:'下載中',INCOMPLETE:'未完成'}[row.state];
+        const label={READY:'已驗證',DOWNLOADING:'下載中',INCOMPLETE:'未完成',REMOVAL_PENDING:'移除未完成'}[row.state];
         item.append(node('strong',row.name),node('span',' · '+label+' · '+gib(row.size)));
         if(running){
           const progress=node('progress');progress.max=row.size;progress.value=row.received??0;
@@ -28,7 +28,7 @@ export function createModelLibrary({el,node,get,post,gib}){
           if(reason) item.append(node('span',' · '+reason));
           item.append(node('p','SHA-256 '+row.digest,'muted'));
           if(!result.active&&row.state==='INCOMPLETE') item.append(action(row,'核對並接續','resume'),' ');
-          if(!result.active) item.append(action(row,'移除','remove'));
+          if(!result.active) item.append(action(row,row.state==='REMOVAL_PENDING'?'繼續移除':'移除','remove'));
         }
         return item;
       }));
