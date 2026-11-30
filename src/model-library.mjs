@@ -5,7 +5,7 @@ import {dirname,join} from 'node:path';
 import {createCatalog} from './model-catalog.mjs';
 import {checkDescriptors,maxManifest,parseObject,sha} from './catalog-metadata.mjs';
 import {fail} from './api-error.mjs';
-import {modelLibraryHardLimits} from './personal-limits.mjs';
+import {modelLibraryHardLimits} from '../tools/config.mjs';
 import {readBytes,readJson,replaceJson,snapshotFile,writeFresh,writeNewJson} from '../tools/files.mjs';
 import {acquireInstallationLock,acquireRecoveryLock,assertPinned,assertPrivateInstallation,containedIn,createPrivateRoot,
   absoluteLocalPath,fileIdentity,pinPath,readFlags,sameIdentity} from '../tools/lock.mjs';

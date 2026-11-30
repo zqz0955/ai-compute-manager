@@ -7,7 +7,6 @@ export const maximumStoredOutput=49152;
 export const contextBaseOverhead=160;
 export const contextMessageOverhead=32;
 const gib=1024**3;
-export const modelLibraryHardLimits=Object.freeze({maxModelBytes:64*gib,maxTotalBytes:512*gib,maxEntries:128});
 
 // 保守的派送前估算，包含權重餘裕、系統預留和每 token 的額外空間。
 export function memoryFloorKiB(modelBytes,context,minimumKiB){

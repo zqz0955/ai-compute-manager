@@ -1,5 +1,4 @@
-import {modelLibraryHardLimits} from '../src/personal-limits.mjs';
-
+export const modelLibraryHardLimits=Object.freeze({maxModelBytes:64*1024**3,maxTotalBytes:512*1024**3,maxEntries:128});
 export const TOKEN_SCOPES = Object.freeze(['manage:read', 'models:run', 'manage:write', 'telemetry:publish', 'personal:read', 'personal:run', 'personal:stop']);
 export const apiKeyPermissions=Object.freeze(['models','chat']);
 export const isPersonalApiToken=row=>row.scopes.length===1&&row.scopes[0]==='personal:run';
