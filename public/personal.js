@@ -2,6 +2,7 @@ import {renderMarkdown} from './personal-markdown.js';
 import {createApiCenter} from './personal-keys.js';
 import {createComparison} from './personal-comparison.js';
 import {createModelCatalog} from './personal-catalog.js';
+import {createModelLibrary} from './personal-library.js';
 import {resourceMetrics,renderResourceCharts} from './resource-charts.js';
 
 const el=id=>document.getElementById(id);
@@ -82,6 +83,7 @@ const get=async path=>(await request(path)).json();
 const post=async(path,body)=>(await request(path,body)).json();
 const apiCenter=createApiCenter({get,post,request,notice});
 const modelCatalog=createModelCatalog({el,node,post,deviceOptions,gib});
+const modelLibrary=createModelLibrary({el,node,get,post,gib});
 window.addEventListener('pagehide',()=>apiCenter.clear());
 
 function routePage(){
@@ -103,6 +105,7 @@ function page(name,writeUrl=true){
   document.title=pageButtons.find(button=>button.dataset.page===name).textContent+' · AI Compute Manager';
   window.scrollTo(0,0);
   if(['overview','monitor','history','devices','settings','chat'].includes(name)) void refreshDevices();
+  if(name==='devices') void modelLibrary.refresh();
   if(name==='tasks'||name==='performance') void refreshTasks();
   if(name==='tasks') void refreshArchive();
   if(name==='api') void apiCenter.refresh();
@@ -504,8 +507,9 @@ el('composer').addEventListener('submit',async event=>{
     notice('正在等待設備回覆…');
     const response=await request('/acm/v2/threads/'+thread+'/turns',selection);
     const context=response.headers.get('x-acm-context-turns');
+    const availableTurns=response.headers.get('x-acm-available-context-turns');
     const actualProcessor=response.headers.get('x-acm-processor');
-    el('chat-hint').textContent='本輪帶入 '+(context??'0')+' 組先前對話 · '+(response.headers.get('x-acm-context')??selection.context)+' token 上下文 · '+(response.headers.get('x-acm-device')??selection.device)+' · '+(actualProcessor??'cpu').toUpperCase();
+    el('chat-hint').textContent='本輪帶入 '+(context??'0')+(availableTurns===null?'':' / '+availableTurns)+' 組先前對話 · '+(response.headers.get('x-acm-context')??selection.context)+' token 上下文 · '+(response.headers.get('x-acm-device')??selection.device)+' · '+(actualProcessor??'cpu').toUpperCase();
     await readStream(response,fragment=>{
       text+=fragment;
       answer.textContent=text;
@@ -551,6 +555,7 @@ el('sign-out').addEventListener('click',()=>{
   comparison.clear();
   comparison.update([],{});
   modelCatalog.clear();
+  modelLibrary.clear();
   modelCatalog.update([]);
   apiCenter.clear();notice('');connected(false);
 });
@@ -617,5 +622,6 @@ el('cancel-job').addEventListener('click',async()=>{
   }
 });
 setInterval(()=>{void showActivity();},1500);
+setInterval(()=>{if(token&&visible('devices')) modelLibrary.poll();},1500);
 setInterval(()=>{if(token&&(!busy||visible('monitor')||visible('history')))void refreshDevices();},10000);
 setInterval(()=>{if(token&&(visible('tasks')||visible('performance')))void refreshTasks();},5000);

@@ -1,5 +1,7 @@
 # ACM V2.0 Linux ARM64 控制器
 
+安裝工具可核對官方 Node.js 24.22.3 的 Linux ARM64 與 x86-64 發行檔。請選用符合 `uname -m` 的 `tar.xz`。下文的 Orin 實機驗收適用 ARM64。 [Node.js 發行檔及簽章摘要](https://nodejs.org/en/blog/release/v24.22.3)
+
 Linux ARM64 可用原生 Node.js 24.22.3 執行個人工作區、讀取已釘選的 Jetson 資源與 Ollama 清單，以及還原跨平台離線備份。參考部署在 Orin NX 16 GB 驗證 systemd 重開機及 NX、Nano A 各一份個人 CPU 工作並行。服務在 root 擁有的程式目錄下，以獨立非 root 帳號執行，狀態目錄權限為 0700。安裝系統單元及配置 SSH 帳號屬部署操作。
 
 ## 初始設定、登入與設備接入

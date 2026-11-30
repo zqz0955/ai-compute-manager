@@ -77,6 +77,8 @@ Chat 請求與回應參考 [OpenAI Chat Completions](https://developers.openai.c
 
 `/v1/models` 的 personal 模式 ID 以第一個 `/` 分隔設備及模型。模型名稱本身可包含 Ollama 命名空間。個人 API 的請求容量與模型預算契約同時適用。
 
+`GET /acm/v2/model-library` 以 `personal:read` 回傳私人模型庫狀態。`POST` 另需 `personal:stop`，可用 `action: plan` 重新讀取官方資料，`start` 提交 `name`、`digest`、`maxBytes`、`confirmed: true`，`cancel` 以 `digest` 取消，或以 `remove`、`digest`、`confirmed: true` 移除本機副本。`202` 表示受理，完成狀態以 `GET` 的 `READY` 為準。 [私人模型庫操作](V2-MODEL-LIBRARY.md)
+
 ## 遙測發送
 
 `GET /acm/v1/dashboard` 的 `placement` 是唯讀准入診斷，不是另一個派送入口。`kind=READ_ONLY_ADMISSION`，唯讀模式下 `status=REJECTED`、`selection=[]`；每節點 `eligible=false`，並列出 `READ_ONLY_MODE`、`OBSERVATION_NOT_EXECUTION_QUALIFICATION`、`TELEMETRY_STALE`、`TELEMETRY_UNKNOWN` 或 `NODE_OFFLINE` 等適用原因。`executionQualification=NOT_EVALUATED` 表示此視圖沒有替該節點發行執行資格。原始 source/status/freshness 同時保留。

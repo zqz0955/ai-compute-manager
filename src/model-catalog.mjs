@@ -53,7 +53,23 @@ function snapshotRow(row) {
   };
 }
 
-async function registryModel(name, fetchImpl) {
+async function registryBlob(base, descriptor, fetchImpl, signal) {
+  const get=url=>fetchImpl(url,{headers:{Accept:'application/octet-stream, application/json','Accept-Encoding':'identity'},signal,
+    method:'GET',credentials:'omit',redirect:'manual',cache:'no-store'});
+  let response=await get(base+'/blobs/'+descriptor.digest);
+  if(![302,307].includes(response.status)) return response;
+  const location=response.headers.get('location');
+  await response.body?.cancel();
+  if(!location||location.length>4096||!URL.canParse(location)) throw badMetadata('官方模型層轉址無效');
+  const url=new URL(location),hash=descriptor.digest.slice(7);
+  // 只接受官方儲存主機上同一個摘要的物件。
+  if(url.origin!==configStorage||url.username||url.password||url.hash||
+    url.pathname!=='/ollama/docker/registry/v2/blobs/sha256/'+hash.slice(0,2)+'/'+hash+'/data')
+    throw badMetadata('模型層轉址不符合官方儲存主機與摘要路徑');
+  return get(url);
+}
+
+async function registryModel(name, fetchImpl, library=false) {
   const [family, tag] = name.split(':');
   const base = registry + family;
   const signal = AbortSignal.timeout(8000);
@@ -71,20 +87,7 @@ async function registryModel(name, fetchImpl) {
   const manifest = parseObject(raw);
   const size = checkDescriptors(manifest);
   const descriptor = manifest.config;
-  let response = await get(base + '/blobs/' + descriptor.digest, 'application/octet-stream, application/json');
-  if ([302, 307].includes(response.status)) {
-    // 官方將設定交給固定儲存主機，只接受這一個設定摘要的確切路徑，簽名網址不進入錯誤或快取。
-    const location = response.headers.get('location');
-    await response.body?.cancel();
-    if (!location || location.length > 4096 || !URL.canParse(location)) throw badMetadata('官方設定檔轉址無效');
-    const url = new URL(location);
-    const hash = descriptor.digest.slice(7);
-    if (url.origin !== configStorage || url.username || url.password || url.hash ||
-        url.pathname !== '/ollama/docker/registry/v2/blobs/sha256/' + hash.slice(0, 2) + '/' + hash + '/data') {
-      throw badMetadata('設定檔轉址不符合官方儲存主機與摘要路徑');
-    }
-    response = await get(url, 'application/octet-stream');
-  }
+  const response = await registryBlob(base,descriptor,fetchImpl,signal);
   const configBytes = await readBytes(response, descriptor.size);
   if (configBytes.length !== descriptor.size || 'sha256:' + sha(configBytes) !== descriptor.digest) {
     throw badMetadata('官方設定檔的大小或 SHA-256 不符');
@@ -121,6 +124,7 @@ async function registryModel(name, fetchImpl) {
     compatibility: reason || (minimumVersion ? 'Ollama GGUF，最低版本 ' + minimumVersion : 'Ollama GGUF，官方設定未宣告最低版本'),
     minimumVersion, format, installable: reason === null, reason, limitations, origin: 'official-registry',
     approvedLayers: [manifest.config, ...manifest.layers].map(({digest,size})=>({digest,size})),
+    ...(library ? {raw,readLayer:(item,transferSignal)=>registryBlob(base,item,fetchImpl,transferSignal)} : {}),
     ...(curated ? { modelCard: curated.modelCard } : {}),
   };
 }
@@ -166,6 +170,11 @@ export function createCatalog({ offline = false, fetchImpl = globalThis.fetch } 
     discover:discovery.discover,
     detail:discovery.detail,
     resolve,
+    async libraryModel(name){
+      name=curatedFor(name)?.name??name;
+      if(offline||!isTag(name)) throw problem(400,'CATALOG_NAME','模型庫目前接受 Ollama 官方名稱與標籤');
+      return withSlot(()=>registryModel(name,fetchImpl,true));
+    },
     async search(query = '') {
       if (typeof query !== 'string' || query.length > 256 || /[\u0000-\u001f\u007f]/.test(query)) {
         throw problem(400, 'CATALOG_QUERY', '搜尋限 256 個字元，請移除控制字元');

@@ -96,7 +96,7 @@ export function validatePrivateOrigin(value) {
 
 export function validateConfig(value) {
   const fields=['version','mode','port','dataDir','tokenFile','nodes','maxConcurrent'];
-  if (!shape(value,fields,[...fields,'monitoring','personal','privateWorkspaceOrigin']) ||
+  if (!shape(value,fields,[...fields,'monitoring','personal','privateWorkspaceOrigin','modelLibrary']) ||
       (Object.hasOwn(value,'personal')&&(value.personal!==true||value.mode!=='read-only')) ||
       value.version !== 1 || !['read-only', 'simulation'].includes(value.mode) ||
       !integer(value.port, 0, 65535) || [8875, 8897].includes(value.port) ||
@@ -108,6 +108,9 @@ export function validateConfig(value) {
     if(value.personal!==true) throw Error('PERSONAL_CONFIG_REQUIRED');
     validatePrivateOrigin(value.privateWorkspaceOrigin);
   }
+  if(Object.hasOwn(value,'modelLibrary')&&(value.personal!==true||typeof value.modelLibrary!=='string'||
+    value.modelLibrary.length>1024||! /^(?:\/(?!\/)|[a-z]:[\\/])/i.test(value.modelLibrary)||/[\u0000-\u001f]/u.test(value.modelLibrary)))
+    throw Error('INVALID_MODEL_LIBRARY_CONFIG');
   const ids = new Set();
   const resources = new Map();
   for (const node of value.nodes) {

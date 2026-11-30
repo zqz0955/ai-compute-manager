@@ -7,6 +7,7 @@ export function createModelCatalog({el,node,post,deviceOptions,gib}){
 
   function selectModel(name,pinnedRevision){
     model.value=name;revision.value=pinnedRevision??'';plan.replaceChildren();model.focus();
+    if(!pinnedRevision){el('library-tag').value=name;el('library-plan').replaceChildren();}
   }
 
   function addDetails(item,row,generation){

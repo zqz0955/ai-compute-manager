@@ -25,6 +25,7 @@ const personalFiles=[
   ['/personal.js',['personal.js','text/javascript']],
   ['/personal-comparison.js',['personal-comparison.js','text/javascript']],
   ['/personal-catalog.js',['personal-catalog.js','text/javascript']],
+  ['/personal-library.js',['personal-library.js','text/javascript']],
   ['/personal-markdown.js',['personal-markdown.js','text/javascript']],
   ['/personal-keys.js',['personal-keys.js','text/javascript']]
 ];

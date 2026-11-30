@@ -1,4 +1,6 @@
-# AI Compute Manager v2.0.0-rc.5
+# AI Compute Manager v2.0.0-rc.6
+
+Download and verify official Ollama models in the [private model library](docs/V2-MODEL-LIBRARY.md). The Linux systemd installer supports both x86-64 and ARM64.
 
 ACM is a private AI workspace with a Windows or Linux controller. It provides Windows and Jetson resource observations, multi-turn Ollama chat, and a scoped OpenAI-compatible API. The management dashboard also supports signed telemetry and simulated durable jobs.
 

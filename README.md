@@ -1,4 +1,4 @@
-# AI Compute Manager v2.0.0-rc.5
+# AI Compute Manager v2.0.0-rc.6
 
 ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
 
@@ -20,6 +20,7 @@ $node = (Get-Command node).Source
 
 - [登入、設備、對話、私人 SSH 轉送及備份回滾](docs/V2-OPERATIONS.md)
 - [工作區與 V1 對照](docs/V2-WORKSPACE.md) · [API 與 OpenAPI](docs/API.md) · [架構](docs/ARCHITECTURE.md) · [支援矩陣](docs/COMPATIBILITY.md)
+- [私人模型庫與驗證安裝](docs/V2-MODEL-LIBRARY.md)
 - [V0.2 至 V2.0 功能對照](docs/V2-FEATURE-HISTORY.md) · [手機及私人 HTTPS](docs/V2-PRIVATE-HTTPS.md)
 - [唯讀基礎服務與模擬試用](docs/INSTALL.md) · [Jetson Agent](docs/AGENT-INSTALL.md)
 - [安全政策](SECURITY.md) · [授權與第三方元件](docs/LICENSE-REVIEW.md) · [版本紀錄](CHANGELOG.md)

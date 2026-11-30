@@ -10,6 +10,7 @@ import { installationId, marker, verifyInstallationManifest, writeInstallationMa
 import { FILE_LIMIT, inspectDatabases, inventoryData, storageSealName } from './storage.mjs';
 
 import {migratePersonalDatabase} from '../src/personal-store.mjs';
+import {prepareModelLibraryDirectory} from '../src/model-library.mjs';
 
 const productRoot = fileURLToPath(new URL('..', import.meta.url));
 const fixtureRoot = join(productRoot, 'tools', 'fixtures', 'work');
@@ -218,6 +219,7 @@ async function restore(input, output, {linuxPersonal=false}={}) {
 }
 
 async function restoreFrom(source, target, config=source.config.value) {
+  const {modelLibrary,...restoredConfig}=config;
   const archived = source.tokens.value;
   const registry = validateTokens({ version: 1, tokens: [], revokedIds: [
     ...(archived.revokedIds ?? []), ...archived.tokens.map(row => row.id),
@@ -228,7 +230,7 @@ async function restoreFrom(source, target, config=source.config.value) {
   const expected = source.manifest.files.filter(entry => runtimeFile(entry.path));
   if (!sameJson(capture(source.root, files, root), expected) || !sameJson(capture(root, files), expected) ||
       !sameJson(await inspectDatabases(root, files), source.manifest.sqlite)) throw new Error('RESTORE_SNAPSHOT_CHANGED');
-  writeInstall(root, config, registry);
+  writeInstall(root, restoredConfig, registry);
   return { status: 'RESTORED_OFFLINE', activeTokens: 0, fileCount: files.length, sqlite: source.manifest.sqlite,
     storagePolicy: installationStorageScope(root) };
 }
@@ -408,6 +410,7 @@ const usage = [
   'upgrade <dir> <new-backup-dir> <new-install-dir>',
   'migration-check <dir>', 'personal-migrate <staged-dir>', 'rollback-check <dir> <backup-dir>',
   'private-origin <dir> <https-origin|off>',
+  'model-library <dir> <private-library-dir|off>',
   'rollback-stage <dir> <backup-dir> <new-dir>',
   'lock-status <dir>', 'recover-lock <dir> <expected-lock-sha256> <new-backup-dir>',
   'uninstall <dir> [--apply]', 'node list <dir>', 'node enroll <dir> <descriptor.json>',
@@ -458,6 +461,20 @@ function main(args) {
     validateConfig(next);
     replaceJson(config,next);
     return {status:option==='off'?'PRIVATE_ORIGIN_DISABLED':'PRIVATE_ORIGIN_CONFIGURED',started:false};
+  });
+  if(command==='model-library'&&args.length===3) return useInstallation(path,({root,config})=>{
+    if(!config.value.personal) throw Error('PERSONAL_CONFIG_REQUIRED');
+    const next={...config.value};
+    if(option==='off') delete next.modelLibrary;
+    else {
+      if(next.modelLibrary) throw Error('MODEL_LIBRARY_ALREADY_CONFIGURED');
+      const candidate=newDestination(root,option);
+      if(containedIn(candidate,root)) throw Error('MODEL_LIBRARY_PATH_OVERLAP');
+      next.modelLibrary=prepareModelLibraryDirectory(candidate);
+    }
+    validateConfig(next);
+    replaceJson(config,next);
+    return {status:option==='off'?'MODEL_LIBRARY_DISABLED':'MODEL_LIBRARY_CONFIGURED',started:false};
   });
   if (command === 'personal-migrate' && args.length === 2) return useInstallation(path, async context=>{
     if(!context.config.value.personal) throw Error('PERSONAL_CONFIG_REQUIRED');

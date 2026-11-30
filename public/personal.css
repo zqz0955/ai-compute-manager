@@ -57,6 +57,9 @@ nav,.thread-list{display:grid;gap:5px}
 .compare-answer article+article{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
 #catalog-results{display:grid;gap:8px;overflow-wrap:anywhere}
 #catalog-plan{overflow-wrap:anywhere}
+#library-plan,#library-jobs{overflow-wrap:anywhere}
+#library-jobs{display:grid;gap:8px}
+#library-jobs progress{max-width:100%}
 .empty{margin:auto;text-align:center;padding:42px 12px;color:var(--muted)}
 .message{max-width:min(100%,74ch);min-width:0;background:var(--surface);padding:13px 16px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
 .message.user{justify-self:end;background:var(--soft)}

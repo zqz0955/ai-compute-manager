@@ -4,6 +4,7 @@ import {contexts,maximumOutput,maximumStoredOutput,maximumApiTextBytes,maximumAp
 import {complete,createCompletionStream,hasKeys,personalBodyLimit} from './inference-http.mjs';
 import {placePersonal} from './personal-placement.mjs';
 import {createCatalog} from './model-catalog.mjs';
+import {modelLibraryLimits} from './model-library.mjs';
 
 const threadPath=/^\/acm\/v2\/threads\/([0-9a-f-]{36})(\/turns)?$/;
 const dualPath='/acm/v2/comparisons';
@@ -29,7 +30,7 @@ const emptyBackend={
   generate:async()=>{throw fail('PERSONAL_SITE_UNAVAILABLE');}
 };
 
-export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,catalog=createCatalog()}){
+export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,catalog=createCatalog(),library,libraryConfigured=false}){
   const active=new Map();
   const limit=backend.maxParallel??1;
   let stopping=false;
@@ -61,6 +62,29 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     }
     if(keys?.owns(path)){
       return keys.handle({req,res,path,token,get,post,requireScope,requireMethod,requireNoBody,json});
+    }
+    if(path==='/acm/v2/model-library'){
+      if(req.method==='GET'){
+        get('personal:read');
+        return json(200,library?.list()??{enabled:false,configured:libraryConfigured,limits:modelLibraryLimits,jobs:[]});
+      }
+      requireScope(token,'personal:read');
+      const body=await post('personal:stop');
+      if(!library) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+      if(body?.action==='plan'&&hasKeys(body,['action','name'])&&typeof body.name==='string'&&personalModelId.test(body.name)&&!body.name.includes('/')){
+        let model;
+        try{model=await catalog.resolve(body.name,{fresh:true});}catch{throw fail('CATALOG_UNAVAILABLE');}
+        recheck();
+        if(!model.installable||!Number.isSafeInteger(model.size)||model.size<1||model.size>modelLibraryLimits.maxModelBytes)
+          throw fail('MODEL_DOWNLOAD_CHANGED');
+        return json(200,{name:model.name,digest:model.digest,size:model.size,license:model.license,minimumVersion:model.minimumVersion});
+      }
+      if(body?.action==='start'&&hasKeys(body,['action','name','digest','maxBytes','confirmed'])&&body.confirmed===true)
+        return json(202,await library.start(body,recheck));
+      if(body?.action==='cancel'&&hasKeys(body,['action','digest'])) return json(202,library.cancel(body.digest));
+      if(body?.action==='remove'&&hasKeys(body,['action','digest','confirmed'])&&body.confirmed===true)
+        return json(200,library.remove(body.digest));
+      throw fail('BAD_REQUEST');
     }
     if(keys&&path==='/v1/acm-connection'){
       get('personal:run');
@@ -268,21 +292,17 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     const devices=await backend.devices();
     if(stopping||thread&&[...active.values()].some(entry=>entry.activity.thread===thread)) throw fail('BUSY');
     recheck();
-    const {device,row,context,maxTokens,processor}=placePersonal({
+    const prior=thread?store.prior(thread):[],priorTurnCosts=[];
+    for(let end=prior.length;end>=2;end-=2)
+      priorTurnCosts.push(contextCost(prior.slice(end-2,end))-contextBaseOverhead);
+    const {device,row,context,maxTokens,processor,retainedTurns:contextTurns}=placePersonal({
       device:requestedDevice,model,processor:requestedProcessor,context:body.context,maxTokens:requestedTokens,
-      inputTokens:contextCost(messages),
+      inputTokens:contextCost(messages),priorTurnCosts,
       devices,active:[...active.values()].map(entry=>entry.activity),limit,
       history:requestedDevice==='auto'?store.tasks():[]
     });
     const parameters={context,maxTokens,temperature,topP,processor};
-    let contextTurns=0;
-    if(thread){
-      const prior=store.prior(thread);
-      while(prior.length&&contextCost([...prior.slice(-2),...messages])+maxTokens<=context){
-        messages.unshift(...prior.splice(-2));
-        contextTurns++;
-      }
-    }
+    if(contextTurns) messages.unshift(...prior.slice(-contextTurns*2));
     const estimatedInputTokens=contextCost(messages);
     if(estimatedInputTokens+maxTokens>context) throw fail('CONTEXT_LIMIT',{reason:'utf8_context_estimate',
       estimatedInputTokens,contextTokens:context,requestedOutputTokens:maxTokens,availableInputTokens:context-maxTokens});
@@ -300,6 +320,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       res.setHeader('X-ACM-Device',device);
       res.setHeader('X-ACM-Job-Id',job.id);
       res.setHeader('X-ACM-Context-Turns',String(contextTurns));
+      res.setHeader('X-ACM-Available-Context-Turns',String(priorTurnCosts.length));
       res.setHeader('X-ACM-Context',String(context));
       res.setHeader('X-ACM-Max-Tokens',String(maxTokens));
       const sse=stream?createCompletionStream(res,job,'chat',includeUsage,2*1024*1024):null;

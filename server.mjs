@@ -12,6 +12,9 @@ import {openPersonalStore} from './src/personal-store.mjs';
 import {personalObservation,sshObservation} from './src/personal-observations.mjs';
 import {openSshBackend} from './src/personal-ssh.mjs';
 import {fail} from './src/api-error.mjs';
+import {dirname} from 'node:path';
+import {absoluteLocalPath,containedIn} from './tools/lock.mjs';
+import {openModelLibrary} from './src/model-library.mjs';
 
 const listeningHost='127.0.0.1';
 
@@ -22,7 +25,7 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
   if (major!==24 || minor<22 || minor===22 && patch<3 || !process.versions.sqlite) throw Error('NODE_COMPATIBILITY_REQUIRED');
 
   const {options,tokens,tokenRegistry,legacy,dataDir,verifyRegistry,recordStorageReady,release}=openSettings(configPath,{requiredConfigSha256});
-  let controller,telemetry,personal,server,timer,stop,site;
+  let controller,telemetry,personal,server,timer,stop,site,library;
   let personalSamples=[],sampling=null,nextPersonalSample=0;
   const close=()=>stop??=(async()=>{
     clearInterval(timer);
@@ -31,7 +34,7 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
     let grace;
     try {
       // 先停止受理並等個人工作提交終態，避免正常停止提前中斷結果串流。
-      const work=await Promise.allSettled([controller?.close(),personal?.close()]);
+      const work=await Promise.allSettled([controller?.close(),personal?.close(),library?.close()]);
       grace=setTimeout(()=>server?.closeAllConnections(),2000);
       grace.unref();
       const results=[...work,...await Promise.allSettled([ending])];
@@ -68,6 +71,13 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         try{site=openSshBackend(sitePath);}
         catch(error){siteError=error.code??'PERSONAL_SITE_UNAVAILABLE';}
       }
+      if(options.modelLibrary){
+        try{
+          const path=absoluteLocalPath(options.modelLibrary),installation=dirname(dataDir);
+          if(containedIn(installation,path)||containedIn(path,installation)) throw Error('MODEL_LIBRARY_PATH_OVERLAP');
+          library=openModelLibrary(path);
+        }catch{ /* 私人模型庫遇到中斷時保留現場，工作區仍可啟動。 */ }
+      }
       const backend={
         siteConfigured:!!site,
         maxParallel:site?.maxParallel??1,
@@ -84,7 +94,8 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         },
         hold:()=>site?.hold()??siteError??(!site?'PERSONAL_SITE_UNAVAILABLE':null)
       };
-      personal=createPersonalApi({store:openPersonalStore(dataDir),backend,keys:createPersonalKeys(tokenRegistry),requestStop:requestStop?()=>requestStop(close):undefined});
+      personal=createPersonalApi({store:openPersonalStore(dataDir),backend,keys:createPersonalKeys(tokenRegistry),library,
+        libraryConfigured:!!options.modelLibrary,requestStop:requestStop?()=>requestStop(close):undefined});
     }
     recordStorageReady();
     server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,personal,privateWorkspaceOrigin:options.privateWorkspaceOrigin,
