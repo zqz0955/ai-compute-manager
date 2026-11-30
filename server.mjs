@@ -75,7 +75,7 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         try{
           const path=absoluteLocalPath(options.modelLibrary),installation=dirname(dataDir);
           if(containedIn(installation,path)||containedIn(path,installation)) throw Error('MODEL_LIBRARY_PATH_OVERLAP');
-          library=openModelLibrary(path);
+          library=openModelLibrary(path,{limits:options.modelLibraryCapacity});
         }catch{ /* 私人模型庫遇到中斷時保留現場，工作區仍可啟動。 */ }
       }
       const backend={
@@ -83,6 +83,10 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         maxParallel:site?.maxParallel??1,
         devices:async()=>await site?.devices()??[],
         modelDisk:id=>site?.modelDisk(id)??null,
+        changeModel:(...args)=>{
+          if(!site) throw fail('MANAGED_MODELS_UNAVAILABLE');
+          return site.changeModel(...args);
+        },
         resources:async()=>{
           const pinned=personalSamples.length?personalSamples:await site?.devices()??[];
           const existing=new Set(pinned.map(row=>row.id.toLowerCase()));

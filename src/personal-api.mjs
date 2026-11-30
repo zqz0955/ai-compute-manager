@@ -35,6 +35,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
   const limit=backend.maxParallel??1;
   let stopping=false;
   const tickets=new Map();
+  const installations=new Map();
   const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||Boolean(keys&&path==='/v1/acm-connection');
   const handle=async({req,res,path,search,token,local,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
     const match=threadPath.exec(path);
@@ -66,7 +67,19 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(path==='/acm/v2/model-library'){
       if(req.method==='GET'){
         get('personal:read');
-        return json(200,library?.list()??{enabled:false,configured:libraryConfigured,limits:modelLibraryLimits,jobs:[]});
+        const state=library?.list()??{enabled:false,configured:libraryConfigured,limits:modelLibraryLimits,jobs:[]};
+        const devices=(await backend.devices()).filter(node=>node.privateModels).map(node=>({
+          id:node.id,label:node.label,status:node.status,availableKiB:node.metrics?.availableKiB??null,...node.privateModels,
+          models:node.models.filter(row=>row.managed).map(row=>({name:row.name,digest:row.digest,eligible:row.eligible,
+            reason:row.reason,maxContext:row.maxContext,maxOutput:row.maxOutput})),
+          installation:installations.get(node.id)?.view??null
+        }));
+        const jobs=state.jobs.map(job=>({...job,targets:job.state==='READY'?devices.map(device=>({
+          id:device.id,requiredKiB:memoryFloorKiB(job.size,contexts[0],device.memoryFloorKiB),
+          fitsDisk:device.freeBytes>=job.size+device.reserveBytes&&device.quotaBytes>=device.allocatedBytes+job.size
+        })):[]}));
+        recheck();
+        return json(200,{...state,jobs,devices});
       }
       requireScope(token,'personal:read');
       const body=await post('personal:stop');
@@ -75,7 +88,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
         let model;
         try{model=await catalog.resolve(body.name,{fresh:true});}catch{throw fail('CATALOG_UNAVAILABLE');}
         recheck();
-        if(!model.installable||!Number.isSafeInteger(model.size)||model.size<1||model.size>modelLibraryLimits.maxModelBytes)
+        if(!model.installable||!Number.isSafeInteger(model.size)||model.size<1||model.size>library.list().limits.maxModelBytes)
           throw fail('MODEL_DOWNLOAD_CHANGED');
         return json(200,{name:model.name,digest:model.digest,size:model.size,license:model.license,minimumVersion:model.minimumVersion});
       }
@@ -84,6 +97,32 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       if(body?.action==='cancel'&&hasKeys(body,['action','digest'])) return json(202,library.cancel(body.digest));
       if(body?.action==='remove'&&hasKeys(body,['action','digest','confirmed'])&&body.confirmed===true)
         return json(200,library.remove(body.digest));
+      if(['install','delete'].includes(body?.action)&&hasKeys(body,['action','device','digest','confirmed'])&&body.confirmed===true&&
+        typeof body.device==='string'&&devicePattern.test(body.device)&&typeof body.digest==='string'&&/^[a-f0-9]{64}$/.test(body.digest)){
+        if(stopping||!backend.changeModel) throw fail('MANAGED_MODELS_UNAVAILABLE');
+        const device=(await backend.devices()).find(node=>node.id===body.device&&node.status==='ONLINE'&&node.privateModels);
+        if(!device) throw fail('MANAGED_MODELS_UNAVAILABLE');
+        recheck();
+        if(installations.get(body.device)?.view.state==='INSTALLING') throw fail('BUSY');
+        if(body.action==='delete'){
+          const result=await backend.changeModel(body.device,'delete',body.digest);
+          installations.delete(body.device);
+          return json(200,result);
+        }
+        if(library.list().active) throw fail('BUSY');
+        const row=library.list().jobs.find(job=>job.digest===body.digest&&job.state==='READY');
+        if(!row) throw fail('MODEL_DOWNLOAD_CHANGED');
+        const view={digest:body.digest,state:'INSTALLING'};
+        const entry={view,task:library.install(body.digest,async (record,input,signal)=>{
+          signal.throwIfAborted();
+          return backend.changeModel(body.device,'install',body.digest,record,input);
+        }).then(result=>{view.state=result.state;},cause=>{
+          const error=publicError(cause);
+          Object.assign(view,{state:'FAILED',code:error.code,message:error.message});
+        })};
+        installations.set(body.device,entry);
+        return json(202,view);
+      }
       throw fail('BAD_REQUEST');
     }
     if(keys&&path==='/v1/acm-connection'){
@@ -371,6 +410,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       if(!value||value.expires<=Date.now()||stopping) throw fail('UNAUTHENTICATED');
       return value.authorization;
     },
-    async close(){stopping=true;tickets.clear();await Promise.allSettled([...active.values()].map(entry=>entry.task));store.close();}
+    async close(){stopping=true;tickets.clear();
+      await Promise.allSettled([...active.values(),...installations.values()].map(entry=>entry.task));store.close();}
   };
 }

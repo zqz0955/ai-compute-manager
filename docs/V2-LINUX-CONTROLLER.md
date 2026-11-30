@@ -78,3 +78,16 @@ Use the offline `backup` command on the stopped source and transfer the full dir
 ### Staging and handover
 
 Run `tools/linux/install-controller.sh verify` with the source tar, source SHA-256 and pinned ARM64 Node archive. An administrator can use the same arguments with `stage` to create a dedicated account, a fresh private slot and a disabled service. RC3 currently blocks dispatch to a host with a running ACM system unit. Use an agreed maintenance window for a temporary start, then stop the unit and verify that Windows can use NX again. Grant startup persistence only once the dispatch conflict is resolved. Keep the cold source backup and original slot. Handover requires positive source fencing and device cleanup evidence before enabling Linux dispatch.
+### 設備私人模型庫
+
+每台設備使用自己的專用非 root SSH 派送帳號。完成常駐派送權交接後，由管理員在設備上建立該帳號獨有、權限 0700 的 `/var/lib/acm-models`，並核對 root 擁有的 `/usr/local/bin/ollama`。在常駐站點的該設備加上 `privateModels: { "engineSha256": "<實際執行檔 SHA-256>", "quotaBytes": 8589934592 }`。站點檔須維持私有，停止控制器後再變更並重啟。安裝及推論都會核對設備派送權和原 Ollama 閒置狀態。執行時使用短期 loopback Ollama，磁碟保留 512 MiB。
+
+設備中途故障留下 `active-engine` 時，請先檢查設備程序、專用監聽與派送留置狀態，再依現行清場程序復原。私人儲存體應另行備份。
+
+After device dispatch handover, an administrator can create `/var/lib/acm-models` owned by the dedicated executor with mode 0700. Verify the root-owned Ollama binary and set `privateModels` on the opted-in resident site node with its `engineSha256` and `quotaBytes`. Enable this per device. The device uses the existing dispatch authority, reserves local free disk and keeps its private engine on loopback. If interruption leaves `active-engine`, follow device cleanup and dispatch-hold recovery before reuse.
+
+### 私人 HTTPS
+
+手機可使用私人網路上的反向代理服務。反向代理只綁定該私人網路的位址，將外部 Host 原樣轉給本機 ACM 的 8793，停用自動 HTTP 導向監聽。為手機安裝信任的私人 CA，並以 `node tools/rc.mjs private-origin <安裝目錄> https://<私人主機名>:<埠>` 設定唯一來源。確認其他介面無法連到該代理埠，並獨立測試手機瀏覽器與 API 串流。
+
+For phones, bind a reverse proxy exclusively to a private interface, preserve the original Host header and proxy to the ACM loopback port. Install a trusted private CA on the phone and configure the exact HTTPS origin with `private-origin`. Direct the proxy's restart policy and firewall at the private interface and verify both authenticated streaming and denial on other interfaces. [Caddy bind](https://caddyserver.com/docs/caddyfile/directives/bind) · [Caddy reverse_proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)

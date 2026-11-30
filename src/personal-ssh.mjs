@@ -2,6 +2,8 @@ import {spawn} from 'node:child_process';
 import {readFileSync,readdirSync} from 'node:fs';
 import {connect,isIPv4} from 'node:net';
 import {basename,dirname,join} from 'node:path';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import {digest,readJson,snapshotFile} from '../tools/files.mjs';
 import {absoluteLocalPath,assertPinned,assertPrivateInstallation,pinPath} from '../tools/lock.mjs';
 import {fail} from './api-error.mjs';
@@ -16,14 +18,22 @@ const sshExe=process.platform==='win32'?'C:/Windows/System32/OpenSSH/ssh.exe':'/
 const curl="curl -q --noproxy '*' --silent --show-error --fail ";
 const maximum=2*1024*1024;
 export const nxGpuModel='qwen3.5:2b-q4_K_M';
-const gpuSource=readFileSync(new URL('./personal-gpu.py',import.meta.url),'utf8');
+const python=name=>readFileSync(new URL(name,import.meta.url),'utf8');
+const processSource=python('./ollama-process.py');
+const gpuSource=processSource+'\n'+python('./personal-gpu.py');
+const privateSource=processSource+'\n'+python('./private-ollama.py');
 const metadataSource=readFileSync(new URL('./personal-ollama-metadata.py',import.meta.url),'utf8');
 const storeCapacitySource=readFileSync(new URL('./model-store-capacity.py',import.meta.url),'utf8');
 const shellQuote=value=>"'"+value.replaceAll("'","'\"'\"'")+"'";
-const gpuCommand=action=>'timeout -k 12 130 python3 -I -B -c '+shellQuote(gpuSource)+' '+action;
+const gpuCommand=(action,resident=false)=>'timeout -k 12 130 python3 -I -B -c '+shellQuote(gpuSource)+' '+action+(resident?' resident':'');
 const metadataCommand=(node,pins)=>'timeout -k 1 8 python3 -I -B -c '+shellQuote(metadataSource)+' '+
   shellQuote(node.ollamaHost+':11434')+' '+shellQuote(JSON.stringify(pins));
 const safeInt=value=>Number.isSafeInteger(value)&&value>=0?value:null;
+const deviceLibrary='/var/lib/acm-models';
+const privatePrefix='private/';
+const privateCommand=(node,action,args=[],seconds=action==='generate'?250:16)=>'timeout -k 16 '+seconds+
+  ' python3 -I -B -c '+shellQuote(privateSource)+' '+[action,deviceLibrary,node.privateModels.engineSha256,
+    String(node.privateModels.quotaBytes),...args.map(String)].map(shellQuote).join(' ');
 
 function privateAddress(ip){
   return isIPv4(ip)&&/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -50,7 +60,7 @@ function profile(value,linux){
   const machineIds=new Set();
   for(const node of value.nodes){
     const nodeFields=['id','name','ip','user','ollamaHost','memoryKiB','models','maxContext','maxOutput','gpu','machineSha256'];
-    if(!hasKeys(node,resident?[...nodeFields,'key','revocationSha256']:nodeFields)||
+    if(!hasKeys(node,resident?[...nodeFields,'key','revocationSha256','privateModels']:nodeFields)||
       !/^[a-z][a-z0-9-]{0,23}$/.test(node.id??'')||nodes.has(node.id)||['windows-local','controller-local','auto'].includes(node.id)||
       typeof node.name!=='string'||!node.name.trim()||node.name.length>60||
       !privateAddress(node.ip)||addresses.has(node.ip)||!/^[a-z_][a-z0-9_-]{0,31}$/.test(node.user??'')||
@@ -58,7 +68,11 @@ function profile(value,linux){
       !Number.isSafeInteger(node.memoryKiB)||node.memoryKiB<4194304||node.memoryKiB>67108864||
       ((resident||value.parallel===2)&&(!sha.test(node.machineSha256??'')||machineIds.has(node.machineSha256)))||
       ('machineSha256' in node&&(typeof node.machineSha256!=='string'||!sha.test(node.machineSha256)))||
-      ('gpu' in node&&(linux||node.id!=='nx'||node.ollamaHost!=='127.0.0.1'||node.gpu!==true))||
+      ('gpu' in node&&(node.id!=='nx'||node.ollamaHost!=='127.0.0.1'||node.gpu!==true||
+        linux&&(!resident||!node.privateModels||node.machineSha256!==localMachine)))||
+      ('privateModels' in node&&(!hasKeys(node.privateModels,['engineSha256','quotaBytes'])||
+        !sha.test(node.privateModels.engineSha256??'')||!Number.isSafeInteger(node.privateModels.quotaBytes)||
+        node.privateModels.quotaBytes<512*1024**2||node.privateModels.quotaBytes>512*1024**3))||
       (resident&&!sha.test(node.revocationSha256??''))||
       ('maxContext' in node&&!contexts.includes(node.maxContext))||
       ('maxOutput' in node&&(!Number.isSafeInteger(node.maxOutput)||node.maxOutput<1||node.maxOutput>maximumOutput))||
@@ -82,7 +96,9 @@ const isEmpty=node=>get(node,'ps')+
 // 共置的 NX 僅接受目前這個常駐控制器 PID，其他 ACM 服務仍保留資源封鎖。
 const ownedUnit=node=>node.controllerHost?String.raw`test "$(printf '%s\n' "$units" | awk '{print $1}')" = acm-controller.service &&
   test "$(systemctl show acm-controller.service -p MainPID --value)" = ${process.pid}`:'test -z "$units"';
-const idle=node=>String.raw`sockets=$(ss -H -tn state established sport = :11434) && test -z "$sockets" &&
+const privateIdle=node=>node.privateModels?`test -O ${deviceLibrary} && test -x ${deviceLibrary} && test ! -L ${deviceLibrary} &&
+  test ! -e ${deviceLibrary}/active-engine && test ! -L ${deviceLibrary}/active-engine && `:'';
+const idle=node=>String.raw`${privateIdle(node)}sockets=$(ss -H -tn state established sport = :11434) && test -z "$sockets" &&
   (${isEmpty(node)}) &&
   stages=$(find /opt -maxdepth 1 \( -name 'acm-nx-h3-*-v1' -o -name 'acm-nx-legacy-cpu-v1' -o -name 'acm-nx-legacy-cpu-stage-v1' \
     -o -name 'acm-h3-ready-v1' -o -name 'acm-h3-ready-stage-v1' \) -print -quit) && test -z "$stages" &&
@@ -225,12 +241,14 @@ export function openSshBackend(sitePath){
           else output.push(chunk);
         }catch(error){fault=error;child.kill();}
       });
-      child.on('close',code=>{
+      let upload=null;
+      child.on('close',async code=>{
         clearTimeout(timer);
         if(fault) return reject(fault);
         if(code!==0){
-          const error=fail(({44:'UPSTREAM_BUSY_OR_UNVERIFIED',45:'UPSTREAM_MODEL_CHANGED',46:'UPSTREAM_RESOURCE_UNKNOWN',47:'CAPACITY_UNAVAILABLE',48:'GPU_OFFLOAD_UNVERIFIED',49:'GPU_ASSET_HOLD',50:'SSH_TRUST_CHANGED',51:'LINUX_PERSONAL_CUTOVER_REQUIRED',7:'OLLAMA_OFFLINE'})[code]??'SSH_OR_OLLAMA_UNAVAILABLE');
-          if([44,45,47,50,51].includes(code)) error.beforeDispatch=true;
+          const error=fail(({44:'UPSTREAM_BUSY_OR_UNVERIFIED',45:'UPSTREAM_MODEL_CHANGED',46:'UPSTREAM_RESOURCE_UNKNOWN',47:'CAPACITY_UNAVAILABLE',48:'GPU_OFFLOAD_UNVERIFIED',49:'GPU_ASSET_HOLD',50:'SSH_TRUST_CHANGED',51:'LINUX_PERSONAL_CUTOVER_REQUIRED',
+            52:'MANAGED_MODELS_UNAVAILABLE',53:'DEVICE_MODEL_CONFLICT',54:'MODEL_CHAT_UNVERIFIED',7:'OLLAMA_OFFLINE'})[code]??'SSH_OR_OLLAMA_UNAVAILABLE');
+          if([44,45,47,50,51,52,53,54].includes(code)) error.beforeDispatch=true;
           if(code===48){
             error.upstreamTerminated=true;
             const receipt=diagnostic.split('\n').find(line=>line.startsWith('ACM_GPU_DIAG='));
@@ -238,10 +256,12 @@ export function openSshBackend(sitePath){
           }
           return reject(error);
         }
-        try{parser?.finish();resolve(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(output)));}
+        try{if(await upload) throw fail('DEVICE_MODEL_CONFLICT');
+          parser?.finish();resolve(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(output)));}
         catch(error){reject(error);}
       });
-      child.stdin.end(input);
+      if(typeof input==='string') child.stdin.end(input);
+      else upload=pipeline(Readable.from(input,{objectMode:false}),child.stdin).then(()=>null,error=>error);
     });
   }
 
@@ -265,9 +285,10 @@ export function openSshBackend(sitePath){
 
   async function observe(node){
     const previous=latest?.rows.find(row=>row.id===node.id);
-    const [sample,models,resident,authority]=await Promise.allSettled([
+    const [sample,models,resident,authority,library,gpuAccess]=await Promise.allSettled([
       run(node,sampleCommand).then(JSON.parse),modelRows(node,'tags'),modelRows(node,'ps'),
-      config.resident?managedGate(node):null
+      config.resident?managedGate(node):null,node.privateModels?privateInventory(node):null,
+      config.resident&&node.gpu?run(node,machineGate(node)+residentGate(node)+gpuCommand('check',true)):null
     ]);
     if(sample.status!=='fulfilled'&&previous?.sampledAt) return {...previous,status:'STALE',ollama:'UNKNOWN',resident:null,
       modelDataStale:true,models:previous.models.map(row=>({...row,eligible:false,reason:'CAPACITY_UNKNOWN',gpu:null}))};
@@ -275,14 +296,63 @@ export function openSshBackend(sitePath){
       status:sample.status==='fulfilled'?'ONLINE':'UNKNOWN',metrics:sample.value??null,
       ollama:models.status==='fulfilled'?'ONLINE':models.reason?.code??'OLLAMA_RESPONSE',
       modelDataStale:models.status!=='fulfilled',
-      models:(models.value??previous?.models??[]).map(model=>{
+      privateModels:library.value?{...library.value,models:undefined,memoryFloorKiB:node.memoryKiB}:null,
+      models:(models.value??previous?.models?.filter(row=>!row.managed)??[]).map(model=>{
         const result=modelAvailability(node,model,sample.value);
         if(models.status!=='fulfilled') return {...result,eligible:false,reason:'OLLAMA_OFFLINE',gpu:null};
         if(observeOnly||authority.status==='rejected') return {...result,eligible:false,reason:'LINUX_PERSONAL_CUTOVER_REQUIRED'};
         if(!node.gpu||model.name!==nxGpuModel) return result;
-        const available=result.eligible&&sample.value.availableKiB>=8*1024*1024;
-        return {...result,gpu:{available,maxContext:4096,maxOutput:512,reason:available?null:'CAPACITY_UNAVAILABLE'}};
-      }),resident:resident.value?.map(row=>row.name)??null};
+        const available=gpuAccess.status==='fulfilled'&&result.eligible&&sample.value.availableKiB>=8*1024*1024;
+        return {...result,gpu:{available,maxContext:4096,maxOutput:512,
+          reason:available?null:gpuAccess.status==='rejected'?'GPU_ASSET_HOLD':'CAPACITY_UNAVAILABLE'}};
+      }).concat((library.value?.models??[]).map(model=>{
+        const result=modelAvailability({...node,models:{[model.name]:model.digest}},model,sample.value);
+        return authority.status==='rejected'?{...result,eligible:false,reason:'LINUX_PERSONAL_CUTOVER_REQUIRED'}:result;
+      })),resident:resident.value?.map(row=>row.name)??null};
+  }
+
+  async function privateInventory(node){
+    const status=JSON.parse(await run(node,machineGate(node)+residentGate(node)+privateCommand(node,'list'),{timeout:20000}));
+    if(!Array.isArray(status.models)||status.models.length>128||
+      ['freeBytes','allocatedBytes','quotaBytes','reserveBytes','installedCount'].some(key=>safeInt(status[key])===null))
+      throw fail('MANAGED_MODELS_UNAVAILABLE');
+    const names=new Set();
+    status.models=status.models.map(row=>{
+      if(typeof row.name!=='string'||!personalModelId.test(row.name)||row.name.includes('/')||
+        !sha.test(row.digest??'')||!safeInt(row.size)||!safeInt(row.modelContext)||!Array.isArray(row.capabilities)||names.has(row.name))
+        throw fail('MANAGED_MODELS_UNAVAILABLE');
+      names.add(row.name);
+      return {...row,name:privatePrefix+row.name,managed:true};
+    });
+    return status;
+  }
+
+  async function changeModel(id,action,digest,record,input){
+    const node=config.nodes.get(id);
+    if(!config.resident||!node?.privateModels) throw fail('MANAGED_MODELS_UNAVAILABLE');
+    if(!sha.test(digest??'')) throw fail('BAD_REQUEST');
+    await managedGate(node);
+    await polling;
+    const current=await privateInventory(node);
+    if(action==='install'){
+      if(!personalModelId.test(privatePrefix+record.name)) throw fail('DEVICE_MODEL_CONFLICT');
+      if(current.models.some(row=>row.digest===digest&&row.name===privatePrefix+record.name)) return {state:'ALREADY_INSTALLED',digest};
+      if(current.freeBytes<record.size+current.reserveBytes||current.allocatedBytes+record.size>current.quotaBytes)
+        throw fail('CAPACITY_UNAVAILABLE');
+    }
+    const release=reservations.reserve({device:id,model:digest,processor:'cpu'});
+    const guard='exec 9<"$HOME" && flock -n 9 && ('+idle(node)+') || exit 44\n';
+    const seconds=action==='install'?Math.max(90,Math.ceil(record.size/(16*1024**2))+75):16;
+    let clean=false;
+    try{
+      const reply=await run(node,machineGate(node)+residentGate(node)+guard+
+        privateCommand(node,action,action==='install'?[digest,record.name,record.size]:[digest],seconds),
+      {input,timeout:(seconds+25)*1000});
+      return JSON.parse(reply);
+    }finally{
+      try{await run(node,machineGate(node)+residentGate(node)+guard);clean=true;}
+      finally{release(clean);latest=null;}
+    }
   }
 
   let latest,polling;
@@ -325,14 +395,19 @@ export function openSshBackend(sitePath){
     const node=config.nodes.get(device);
     if(!node) throw fail('MODEL_UNAVAILABLE');
     const gpu=processor==='gpu';
-    if(gpu&&(linux||device!=='nx'||model!==nxGpuModel||(!trial&&!node.gpu)||context>4096||maxTokens>512))
+    if(gpu&&(linux&&!config.resident||device!=='nx'||model!==nxGpuModel||
+      (!(trial&&!linux)&&!node.gpu)||context>4096||maxTokens>512))
       throw fail('GPU_OFFLOAD_UNVERIFIED');
-    const hash=Object.hasOwn(node.models,model)?node.models[model]:null;
+    const managedModel=model.startsWith(privatePrefix);
+    if(managedModel&&!node.privateModels) throw fail('MODEL_UNAVAILABLE');
+    const hash=managedModel?expectedDigest:Object.hasOwn(node.models,model)?node.models[model]:null;
     if(!hash) throw fail('UPSTREAM_MODEL_CHANGED');
     if(hold()) throw fail('PERSONAL_PENDING_HOLD');
     await managedGate(node);
     await polling;
-    const fresh=(await modelRows(node,'tags',{[model]:hash})).find(item=>item.name===model&&item.digest===hash);
+    const engineModel=managedModel?model.slice(privatePrefix.length):model;
+    const fresh=(managedModel?(await privateInventory(node)).models:await modelRows(node,'tags',{[model]:hash}))
+      .find(item=>item.name===model&&item.digest===hash);
     if(!fresh||expectedDigest!==fresh.digest||!fresh.size) throw fail('UPSTREAM_MODEL_CHANGED');
     if(!fresh.capabilities.includes('completion')||!fresh.modelContext) throw fail('MODEL_CHAT_UNVERIFIED');
     if(context>Math.min(node.maxContext,fresh.modelContext)||maxTokens>node.maxOutput) throw fail('CAPACITY_UNAVAILABLE');
@@ -357,25 +432,27 @@ export function openSshBackend(sitePath){
       const message=frame.message;
       if((!message&&!frame.done)||(message&&(message.role!=='assistant'||typeof message.content!=='string'||
         !!message.tool_calls?.length))) throw fail('OLLAMA_RESPONSE');
-      return frames.accept({...frame,response:message?.content});
+      if(frame.model!==engineModel) throw fail('OLLAMA_MODEL_MISMATCH');
+      return frames.accept({...frame,model,response:message?.content});
     },maximum);
     const guard=String.raw`exec 9<"$HOME" && flock -n 9 || exit 44
       awk '/^MemAvailable:/ {ok=($2 >= ${required})} END {exit !ok}' /proc/meminfo || exit 47
-      (${idle(node)}) || exit 44
-      (${modelGate(node,model,hash,fresh.size,context)}) || exit 45`;
+      (${idle(node)}) || exit 44`+(managedModel?'':'\n('+modelGate(node,model,hash,fresh.size,context)+') || exit 45');
     const cpuCommand=String.raw`${curl.replace('--fail ','')}--http1.1 --no-buffer --include --max-time 240 -H 'Content-Type: application/json' --data-binary @- ${node.endpoint}chat || exit 46
       for _ in 1 2 3 4 5; do
         (${isEmpty(node)}) && exit 0
         sleep 0.35
       done
       exit 46`;
-    const gpuWork=gpuCommand(trial?'trial':'generate')+'\nrc=$?\n'+
+    const gpuReady=config.resident?'('+gpuCommand('check',true)+') || exit 44\n':'';
+    const gpuWork=gpuReady+gpuCommand(trial?'trial':'generate',config.resident)+'\nrc=$?\n'+
       'if [ "$rc" -eq 0 ] || [ "$rc" -eq 48 ]; then ('+idle(node)+') || exit 46; fi\nexit "$rc"';
     // 同一次 SSH 在任何模型載入前核對主機，避免不同位址落到同一設備。
     const authority=config.resident?residentGate(node):'';
-    const dispatch=machineGate(node)+authority+guard+'\n'+(gpu?gpuWork:cpuCommand);
+    const work=managedModel?privateCommand(node,'generate',[hash,engineModel,context]):gpu?gpuWork:cpuCommand;
+    const dispatch=machineGate(node)+authority+guard+'\n'+work;
     try{
-      await run(node,dispatch,{input:JSON.stringify({model,messages,stream:true,truncate:false,shift:false,
+      await run(node,dispatch,{input:JSON.stringify({model:engineModel,messages,stream:true,truncate:false,shift:false,
         ...(fresh.capabilities.includes('thinking')?{think:false}:{}),keep_alive:0,
         options:{num_gpu:gpu?99:0,num_ctx:context,num_predict:maxTokens,temperature,top_p:topP}}),timeout:gpu?155000:275000,parser});
       const terminal=frames.result();
@@ -467,5 +544,5 @@ export function openSshBackend(sitePath){
     }catch{return null;}
   }
 
-  return {devices,resources,generate,hold,relay,prepareGpuTrial,modelDisk,maxParallel:reservations?.limit??1};
+  return {devices,resources,generate,hold,relay,prepareGpuTrial,modelDisk,changeModel,maxParallel:reservations?.limit??1};
 }

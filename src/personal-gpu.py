@@ -127,60 +127,6 @@ def temperature():
     return max(values) if values else None
 
 
-def owned_listener(pid, port):
-    try:
-        sockets = set()
-        for fd in Path(f"/proc/{pid}/fd").iterdir():
-            try:
-                sockets.add(os.readlink(fd))
-            except FileNotFoundError:
-                continue
-        candidates = [("tcp", "0100007F"), ("tcp6", "0000000000000000FFFF00000100007F")]
-        for table, address in candidates:
-            for row in Path(f"/proc/{pid}/net/{table}").read_text().splitlines()[1:]:
-                fields = row.split()
-                if fields[1] == f"{address}:{port:04X}" and fields[3] == "0A":
-                    return "socket:[" + fields[9] + "]" in sockets
-    except OSError:
-        pass
-    return False
-
-
-def json_get(port, path):
-    client = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-    try:
-        client.request("GET", path)
-        result = client.getresponse()
-        if result.status != 200:
-            raise ValueError("engine HTTP")
-        return json.loads(result.read(262145))
-    finally:
-        client.close()
-
-
-def group_gone(pid):
-    try:
-        os.killpg(pid, 0)
-    except ProcessLookupError:
-        return True
-    return False
-
-
-def stop_engine(process):
-    if process.poll() is None:
-        if os.getpgid(process.pid) != process.pid:
-            return False
-        os.killpg(process.pid, signal.SIGTERM)
-        try:
-            process.wait(timeout=6)
-        except subprocess.TimeoutExpired:
-            if os.getpgid(process.pid) != process.pid:
-                return False
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait(timeout=6)
-    return group_gone(process.pid)
-
-
 def emit(frame):
     print(json.dumps(frame, ensure_ascii=True, separators=(",", ":")), flush=True)
 
@@ -191,13 +137,20 @@ def terminated(_number, _frame):
 
 def main():
     action = sys.argv[1]
+    resident = sys.argv[2:] == ["resident"]
+    root = Path("/var/lib/acm-models/gpu") if resident else Path.home().resolve() / ".local/share/acm-personal-gpu-v1"
+    if action == "check" and resident:
+        if not all(os.access(path, os.R_OK | os.W_OK) for path in
+                   ("/dev/nvhost-ctrl-gpu", "/dev/nvhost-as-gpu", "/dev/nvmap")):
+            return 49
+        assets(root, False)
+        return 0
     if sha(ENGINE) != ENGINE_SHA or sha(CUDA) != CUDA_SHA:
         return 49
     available, swap = mem()
     thermal = temperature()
     if available < MIN_AVAILABLE or thermal is None or thermal >= 85000:
         return 47
-    root = Path.home().resolve() / ".local/share/acm-personal-gpu-v1"
     if action == "prepare":
         assets(root, True)
         return 0
@@ -370,6 +323,17 @@ for name in ("SIGTERM", "SIGINT", "SIGHUP"):
     signal.signal(getattr(signal, name), terminated)
 
 try:
-    sys.exit(main())
+    resident_run = sys.argv[2:] == ["resident"] and sys.argv[1] in ("trial", "generate")
+    marker = Path("/var/lib/acm-models/active-engine")
+    if resident_run:
+        private_dir(marker.parent)
+        with marker.open("x") as stream:
+            stream.write("ACM GPU cleanup required\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    code = main()
+    if resident_run and code in (0, 47, 48):
+        marker.unlink()
+    sys.exit(code)
 except (OSError, ValueError, KeyError, TypeError, KeyboardInterrupt):
     sys.exit(49)

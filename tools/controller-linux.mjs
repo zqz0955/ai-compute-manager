@@ -7,8 +7,10 @@ try {
   }
   const backend=openSshBackend(site);
   const rows=await backend.devices();
-  const devices=rows.map(({id,status,ollama,sampledAt,models})=>({
-    id,status,ollama,sampledAt,installed:models.length
+  const devices=rows.map(({id,status,ollama,sampledAt,models,privateModels})=>({
+    id,status,ollama,sampledAt,installed:models.length,
+    privateModels:privateModels?{freeBytes:privateModels.freeBytes,allocatedBytes:privateModels.allocatedBytes,
+      quotaBytes:privateModels.quotaBytes}:null
   }));
   const status=devices.every(row=>row.status==='ONLINE'&&row.ollama==='ONLINE')
     ? 'MONITORING_READY' : 'MONITORING_DEGRADED';

@@ -219,7 +219,7 @@ async function restore(input, output, {linuxPersonal=false}={}) {
 }
 
 async function restoreFrom(source, target, config=source.config.value) {
-  const {modelLibrary,...restoredConfig}=config;
+  const {modelLibrary,modelLibraryCapacity,...restoredConfig}=config;
   const archived = source.tokens.value;
   const registry = validateTokens({ version: 1, tokens: [], revokedIds: [
     ...(archived.revokedIds ?? []), ...archived.tokens.map(row => row.id),
@@ -411,6 +411,7 @@ const usage = [
   'migration-check <dir>', 'personal-migrate <staged-dir>', 'rollback-check <dir> <backup-dir>',
   'private-origin <dir> <https-origin|off>',
   'model-library <dir> <private-library-dir|off>',
+  'model-library-capacity <dir> <model-GiB> <library-GiB> <entries>',
   'rollback-stage <dir> <backup-dir> <new-dir>',
   'lock-status <dir>', 'recover-lock <dir> <expected-lock-sha256> <new-backup-dir>',
   'uninstall <dir> [--apply]', 'node list <dir>', 'node enroll <dir> <descriptor.json>',
@@ -465,7 +466,7 @@ function main(args) {
   if(command==='model-library'&&args.length===3) return useInstallation(path,({root,config})=>{
     if(!config.value.personal) throw Error('PERSONAL_CONFIG_REQUIRED');
     const next={...config.value};
-    if(option==='off') delete next.modelLibrary;
+    if(option==='off'){delete next.modelLibrary;delete next.modelLibraryCapacity;}
     else {
       if(next.modelLibrary) throw Error('MODEL_LIBRARY_ALREADY_CONFIGURED');
       const candidate=newDestination(root,option);
@@ -475,6 +476,14 @@ function main(args) {
     validateConfig(next);
     replaceJson(config,next);
     return {status:option==='off'?'MODEL_LIBRARY_DISABLED':'MODEL_LIBRARY_CONFIGURED',started:false};
+  });
+  if(command==='model-library-capacity'&&args.length===5) return useInstallation(path,({config})=>{
+    if(![option,...extra].every(value=>/^[1-9][0-9]*$/.test(value))) throw Error('INVALID_MODEL_LIBRARY_CONFIG');
+    const [model,total,maxEntries]=[option,...extra].map(Number);
+    const next={...config.value,modelLibraryCapacity:{maxModelBytes:model*1024**3,maxTotalBytes:total*1024**3,maxEntries}};
+    validateConfig(next);
+    replaceJson(config,next);
+    return {status:'MODEL_LIBRARY_CAPACITY_CONFIGURED',started:false};
   });
   if (command === 'personal-migrate' && args.length === 2) return useInstallation(path, async context=>{
     if(!context.config.value.personal) throw Error('PERSONAL_CONFIG_REQUIRED');

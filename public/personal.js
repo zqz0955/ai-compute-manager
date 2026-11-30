@@ -146,7 +146,7 @@ function modelParameters(){
   if(processor.value==='gpu'&&!selected?.gpu?.available) processor.value='auto';
   const gpu=processor.value==='gpu'?selected?.gpu:null;
   const previous=context.value,max=gpu?.maxContext??selected?.maxContext??0;
-  const allowed=[2048,4096,8192].filter(value=>value<=max);
+  const allowed=[2048,4096,8192,16384,32768].filter(value=>value<=max);
   context.replaceChildren(...(allowed.length?[new Option('自動','auto')]:[]),
     ...allowed.map(value=>new Option(value.toLocaleString()+' tokens',value)));
   if(previous==='auto'||allowed.includes(Number(previous))) context.value=previous;

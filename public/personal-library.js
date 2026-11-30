@@ -1,6 +1,7 @@
 export function createModelLibrary({el,node,get,post,gib}){
   const path='/acm/v2/model-library',status=el('library-status'),plan=el('library-plan'),jobs=el('library-jobs');
   const tag=el('library-tag'),form=el('library-download'),check=el('library-check');
+  const devices=el('library-devices');
   let generation=0,state=null,reading=false,busy=false;
   const controls=()=>{check.disabled=!state?.enabled||!!state.active||busy;};
 
@@ -12,12 +13,14 @@ export function createModelLibrary({el,node,get,post,gib}){
       const result=await get(path);
       if(epoch!==generation) return;
       state=result;controls();
-      status.textContent=result.enabled?'下載容量上限 '+gib(result.limits.maxModelBytes)+'／個，模型庫總上限 '+gib(result.limits.maxTotalBytes)+'。':
+      status.textContent=result.enabled?'模型庫已配置 '+gib(result.allocatedBytes)+'／'+gib(result.limits.maxTotalBytes)+
+        ' · 磁碟可用 '+gib(result.availableBytes)+' · 單檔上限 '+gib(result.limits.maxModelBytes)+'。':
         result.configured?'已設定模型庫，請在本機檢查路徑或維護鎖。':'模型庫尚未啟用。管理員可用維護工具建立私有目錄。';
       const focused=document.activeElement?.dataset.operation;
       jobs.replaceChildren(...result.jobs.map(row=>{
         const item=node('li'),running=row.state==='DOWNLOADING';
         const label={READY:'已驗證',DOWNLOADING:'下載中',INCOMPLETE:'未完成',REMOVAL_PENDING:'移除未完成'}[row.state];
+        const installing=result.installing&&result.active===row.digest;
         item.append(node('strong',row.name),node('span',' · '+label+' · '+gib(row.size)));
         if(running){
           const progress=node('progress');progress.max=row.size;progress.value=row.received??0;
@@ -27,23 +30,53 @@ export function createModelLibrary({el,node,get,post,gib}){
           const reason={CANCELLED:'已取消',MISMATCH:'模型層核對失敗',DOWNLOAD_FAILED:'傳輸失敗'}[row.failure];
           if(reason) item.append(node('span',' · '+reason));
           item.append(node('p','SHA-256 '+row.digest,'muted'));
+          if(installing){
+            const progress=node('progress');progress.max=row.size;progress.value=result.transferred??0;
+            progress.setAttribute('aria-label','傳輸到設備的進度');
+            item.append(progress,' ',node('span','設備校驗完成後可供聊天使用。'),' ',action(row,'取消安裝','cancel'));
+          }
+          for(const target of row.targets??[]){
+            const device=result.devices.find(device=>device.id===target.id);
+            if(!device||device.models.some(model=>model.digest===row.digest)) continue;
+            const fits=target.fitsDisk&&device.availableKiB>=target.requiredKiB&&device.status==='ONLINE';
+            const button=action(row,'安裝到 '+device.label,'install',device);
+            button.disabled=!fits||!!result.active;
+            if(!fits) button.title='磁碟、RAM 或設備狀態未符合目前安裝條件';
+            item.append(' ',button);
+          }
           if(!result.active&&row.state==='INCOMPLETE') item.append(action(row,'核對並接續','resume'),' ');
           if(!result.active) item.append(action(row,row.state==='REMOVAL_PENDING'?'繼續移除':'移除','remove'));
         }
         return item;
+      }));
+      devices.replaceChildren(...(result.devices??[]).map(device=>{
+        const section=node('section');
+        section.append(node('h3',device.label),node('p','設備私人儲存體 '+gib(device.allocatedBytes)+'／'+gib(device.quotaBytes)+
+          ' · 可用磁碟 '+gib(device.freeBytes),'muted'));
+        if(device.installation?.state==='FAILED') section.append(node('p','安裝失敗 · '+device.installation.message));
+        for(const model of device.models){
+          const row=node('p',model.name+' · '+(model.eligible?'可供聊天與 API · 單次執行後卸載':'待資源或資格確認'));
+          const remove=action(model,'從設備移除','delete',device);
+          remove.disabled=!!result.active||device.status!=='ONLINE';
+          row.append(' ',remove);section.append(row);
+        }
+        return section;
       }));
       if(focused) [...jobs.querySelectorAll('button')].find(button=>button.dataset.operation===focused)?.focus();
     }catch(error){if(epoch===generation) status.textContent=error.message;}
     finally{reading=false;}
   }
 
-  function action(row,label,operation){
-    const button=node('button',label);button.type='button';button.dataset.operation=operation+'-'+row.digest;
+  function action(row,label,operation,device){
+    const button=node('button',label);button.type='button';button.dataset.operation=operation+'-'+row.digest+'-'+(device?.id??'');
     button.onclick=async()=>{
       if(operation==='resume'){tag.value=row.name;form.requestSubmit();return;}
       if(operation==='remove'&&!window.confirm('移除私人模型庫中的 '+row.name+'？')) return;
+      if(operation==='install'&&!window.confirm('將 '+row.name+'（'+gib(row.size)+'）安裝到 '+device.label+' 的 ACM 私人儲存體？')) return;
+      if(operation==='delete'&&!window.confirm('從 '+device.label+' 的 ACM 私人儲存體移除 '+row.name+'？')) return;
       button.disabled=true;
-      try{await post(path,{action:operation,digest:row.digest,...(operation==='remove'?{confirmed:true}:{})});await refresh();}
+      try{await post(path,{action:operation,digest:row.digest,...(device?{device:device.id}:{}),
+        ...(['remove','install','delete'].includes(operation)?{confirmed:true}:{})});await refresh();}
       catch(error){plan.textContent=error.message;button.disabled=false;}
     };
     return button;
@@ -71,5 +104,5 @@ export function createModelLibrary({el,node,get,post,gib}){
   };
   tag.oninput=()=>plan.replaceChildren();
   return {refresh,poll(){if(state?.active) void refresh();},
-    clear(){generation++;state=null;form.reset();status.textContent='';plan.replaceChildren();jobs.replaceChildren();controls();}};
+    clear(){generation++;state=null;form.reset();status.textContent='';plan.replaceChildren();jobs.replaceChildren();devices.replaceChildren();controls();}};
 }

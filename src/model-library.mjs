@@ -5,6 +5,7 @@ import {dirname,join} from 'node:path';
 import {createCatalog} from './model-catalog.mjs';
 import {checkDescriptors,maxManifest,parseObject,sha} from './catalog-metadata.mjs';
 import {fail} from './api-error.mjs';
+import {modelLibraryHardLimits} from './personal-limits.mjs';
 import {readBytes,readJson,replaceJson,snapshotFile,writeFresh,writeNewJson} from '../tools/files.mjs';
 import {acquireInstallationLock,acquireRecoveryLock,assertPinned,assertPrivateInstallation,containedIn,createPrivateRoot,
   absoluteLocalPath,fileIdentity,pinPath,readFlags,sameIdentity} from '../tools/lock.mjs';
@@ -44,7 +45,7 @@ function bundle(root,digest,removing=false){
   const dir=pinPath(join(root.path,removing?'.removing-'+digest:digest),'directory');
   const record=readJson(join(dir.path,'record.json')).value;
   if(record?.digest!==digest||typeof record.name!=='string'||!modelTag.test(record.name)||record.name.includes('..')||
-     !Number.isSafeInteger(record.size)||record.size<=0||record.size>modelLibraryLimits.maxModelBytes||
+     !Number.isSafeInteger(record.size)||record.size<=0||record.size>modelLibraryHardLimits.maxModelBytes||
      !Number.isSafeInteger(record.createdAt)||typeof record.license!=='string'||record.license.length>80)
     throw fail('MODEL_LIBRARY_UNAVAILABLE');
   let ready=false;
@@ -136,9 +137,13 @@ async function verifyLocalLayer(path,descriptor,signal){
   }finally{await fd.close();}
 }
 
-export function openModelLibrary(directory,{catalog=createCatalog()}={}){
+export function openModelLibrary(directory,{catalog=createCatalog(),limits=modelLibraryLimits}={}){
   const {root,release}=openDirectory(directory);
   let active,closed=false;
+  function diskAvailable(){
+    const fs=statfsSync(root.path,{bigint:true});
+    return Number(fs.bavail*fs.bsize);
+  }
   function entries(){
     assertPinned(root);
     const names=readdirSync(root.path).filter(name=>name!==libraryMarker&&name!=='maintenance.lock');
@@ -151,7 +156,11 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
     });
   }
   function list(){
-    return {enabled:true,limits:modelLibraryLimits,active:active?.digest??null,jobs:entries().map(({record,ready,failure,removing})=>({
+    const current=entries();
+    return {enabled:true,limits,availableBytes:diskAvailable(),reserveBytes,
+      allocatedBytes:current.reduce((sum,row)=>sum+row.record.size,0),
+      active:active?.digest??null,installing:active?.installing??false,transferred:active?.installing?active.received:null,
+      jobs:current.map(({record,ready,failure,removing})=>({
       ...record,state:removing?'REMOVAL_PENDING':ready?'READY':active?.digest===record.digest?'DOWNLOADING':'INCOMPLETE',
       received:ready?record.size:active?.digest===record.digest?active.received:null,
       failure:ready||active?.digest===record.digest?null:failure
@@ -160,7 +169,8 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
 
   async function transfer(operation,model,dir,bytes){
     let received=bytes;
-    const session=AbortSignal.any([operation.controller.signal,AbortSignal.timeout(30*60_000)]);
+    const session=AbortSignal.any([operation.controller.signal,AbortSignal.timeout(
+      Math.max(30*60_000,Math.ceil(model.size/(8*1024**2))*1000+120_000))]);
     for(const descriptor of model.approvedLayers){
       session.throwIfAborted();
       const path=join(dir.path,blob(descriptor));
@@ -170,7 +180,8 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
         const old=pinPath(partial,'file');
         assertPinned(dir);assertPinned(old);unlinkSync(old.path);
       }
-      const signal=AbortSignal.any([session,AbortSignal.timeout(15*60_000)]);
+      const signal=AbortSignal.any([session,AbortSignal.timeout(
+        Math.max(15*60_000,Math.ceil(descriptor.size/(8*1024**2))*1000+90_000))]);
       const response=await model.readLayer(descriptor,signal);
       await saveLayer({dir,descriptor,response,signal,progress:count=>{operation.received=received+count;}});
       received+=descriptor.size;
@@ -183,7 +194,7 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
   async function start({name,digest,maxBytes},check=()=>{}){
     if(closed||active) throw fail('BUSY');
     if(typeof name!=='string'||!modelTag.test(name)||name.includes('..')||typeof digest!=='string'||!hex.test(digest)||
-      !Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>modelLibraryLimits.maxModelBytes) throw fail('BAD_REQUEST');
+      !Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>limits.maxModelBytes) throw fail('BAD_REQUEST');
     const operation={digest,received:0,controller:new AbortController(),done:Promise.withResolvers()};
     active=operation;
     let downloading=false;
@@ -198,8 +209,8 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
       operation.controller.signal.throwIfAborted();
       if(!model.installable||model.name!==name||model.digest!==digest||sha(model.raw)!==digest||
         model.size>maxBytes||checkDescriptors(parseObject(model.raw))!==model.size) throw fail('MODEL_DOWNLOAD_CHANGED');
-      if(!prior&&(current.length>=modelLibraryLimits.maxEntries||
-        current.reduce((sum,item)=>sum+item.record.size,0)+model.size>modelLibraryLimits.maxTotalBytes))
+      if(!prior&&(current.length>=limits.maxEntries||
+        current.reduce((sum,item)=>sum+item.record.size,0)+model.size>limits.maxTotalBytes))
         throw fail('MODEL_LIBRARY_FULL');
       if(prior&&(prior.record.name!==name||prior.record.size!==model.size)) throw fail('MODEL_DOWNLOAD_CHANGED');
       let received=0;
@@ -221,8 +232,7 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
           }
         }
       }
-      const fs=statfsSync(root.path,{bigint:true});
-      if(fs.bavail*fs.bsize<BigInt(model.size-received+reserveBytes)) throw fail('MODEL_LIBRARY_FULL');
+      if(diskAvailable()<model.size-received+reserveBytes) throw fail('MODEL_LIBRARY_FULL');
       check();
       operation.controller.signal.throwIfAborted();
       let dir=prior?.dir;
@@ -269,6 +279,38 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
     return {digest,state:'CANCELLING'};
   }
 
+  async function install(digest,dispatch){
+    if(closed||active) throw fail('BUSY');
+    const {dir,record,ready}=bundle(root,digest);
+    if(!ready) throw fail('MODEL_DOWNLOAD_CHANGED');
+    const {contents,layers}=inspectManifest(dir,record);
+    const operation={digest,installing:true,received:0,controller:new AbortController(),done:Promise.withResolvers()};
+    active=operation;
+    const signal=operation.controller.signal;
+    async function* archive(){
+      yield Buffer.from(String(contents.length)+'\n');
+      yield contents;
+      for(const layer of layers){
+        signal.throwIfAborted();
+        assertPinned(dir);
+        const pin=pinPath(join(dir.path,blob(layer)),'file');
+        if(pin.id.size!==BigInt(layer.size)) throw fail('MODEL_LAYER_MISMATCH');
+        const fd=await open(pin.path,readFlags);
+        try{
+          if(!sameIdentity(pin.id,await fd.stat({bigint:true}))) throw fail('MODEL_LAYER_MISMATCH');
+          for await(const chunk of fd.createReadStream({autoClose:false,signal,highWaterMark:256*1024})){
+            yield chunk;
+            operation.received+=chunk.length;
+          }
+          const now=assertPinned(pin);
+          if(now.mtimeNs!==pin.id.mtimeNs||now.ctimeNs!==pin.id.ctimeNs) throw fail('MODEL_LAYER_MISMATCH');
+        }finally{await fd.close();}
+      }
+    }
+    try{return await dispatch(record,archive(),signal);}
+    finally{active=null;operation.done.resolve();}
+  }
+
   function remove(digest){
     if(active) throw fail('BUSY');
     if(typeof digest!=='string'||!hex.test(digest)) throw fail('BAD_REQUEST');
@@ -299,7 +341,7 @@ export function openModelLibrary(directory,{catalog=createCatalog()}={}){
     rmdirSync(dir.path);
     return {digest,state:'REMOVED'};
   }
-  return {list,start,cancel,remove,async close(){closed=true;const running=active;running?.controller.abort();await running?.done.promise;release();}};
+  return {list,start,cancel,remove,install,async close(){closed=true;const running=active;running?.controller.abort();await running?.done.promise;release();}};
 }
 
 export function recoverModelLibrary(directory,evidencePath){

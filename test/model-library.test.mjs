@@ -92,6 +92,14 @@ test('model library refuses drift, cancels, verifies downloads, resumes intact l
   assert.equal((await wait(library,'READY')).received,plan.maxBytes);
   assert.equal(configReads-before,1); // 只重查官方設定，不重新下載已核對的本機設定層。
   assert.equal((await library.start(plan)).state,'READY');
+  const installed=await library.install(identity,async (record,input,signal)=>{
+    assert.equal(record.digest,identity);assert.equal(signal.aborted,false);
+    await assert.rejects(async()=>library.remove(identity),{code:'BUSY'});
+    const parts=[];
+    for await(const part of input) parts.push(part);
+    return Buffer.concat(parts);
+  });
+  assert.deepEqual(installed,Buffer.concat([Buffer.from(manifest.length+'\n'),manifest,config,weights]));
   unlinkSync(join(root,identity,weightName));
   assert.equal((await wait(library,'INCOMPLETE')).failure,'MISMATCH');
   assert.equal((await library.start(plan)).state,'DOWNLOADING');

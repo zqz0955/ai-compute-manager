@@ -1,3 +1,5 @@
+import {modelLibraryHardLimits} from '../src/personal-limits.mjs';
+
 export const TOKEN_SCOPES = Object.freeze(['manage:read', 'models:run', 'manage:write', 'telemetry:publish', 'personal:read', 'personal:run', 'personal:stop']);
 export const apiKeyPermissions=Object.freeze(['models','chat']);
 export const isPersonalApiToken=row=>row.scopes.length===1&&row.scopes[0]==='personal:run';
@@ -96,7 +98,7 @@ export function validatePrivateOrigin(value) {
 
 export function validateConfig(value) {
   const fields=['version','mode','port','dataDir','tokenFile','nodes','maxConcurrent'];
-  if (!shape(value,fields,[...fields,'monitoring','personal','privateWorkspaceOrigin','modelLibrary']) ||
+  if (!shape(value,fields,[...fields,'monitoring','personal','privateWorkspaceOrigin','modelLibrary','modelLibraryCapacity']) ||
       (Object.hasOwn(value,'personal')&&(value.personal!==true||value.mode!=='read-only')) ||
       value.version !== 1 || !['read-only', 'simulation'].includes(value.mode) ||
       !integer(value.port, 0, 65535) || [8875, 8897].includes(value.port) ||
@@ -111,6 +113,12 @@ export function validateConfig(value) {
   if(Object.hasOwn(value,'modelLibrary')&&(value.personal!==true||typeof value.modelLibrary!=='string'||
     value.modelLibrary.length>1024||! /^(?:\/(?!\/)|[a-z]:[\\/])/i.test(value.modelLibrary)||/[\u0000-\u001f]/u.test(value.modelLibrary)))
     throw Error('INVALID_MODEL_LIBRARY_CONFIG');
+  if(Object.hasOwn(value,'modelLibraryCapacity')){
+    const capacity=value.modelLibraryCapacity;
+    if(!value.modelLibrary||!shape(capacity,Object.keys(modelLibraryHardLimits))||
+      Object.entries(modelLibraryHardLimits).some(([key,max])=>!integer(capacity[key],1,max))||
+      capacity.maxModelBytes>capacity.maxTotalBytes) throw Error('INVALID_MODEL_LIBRARY_CONFIG');
+  }
   const ids = new Set();
   const resources = new Map();
   for (const node of value.nodes) {
