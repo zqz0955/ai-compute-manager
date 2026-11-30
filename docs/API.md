@@ -73,7 +73,7 @@ Chat 請求與回應參考 [OpenAI Chat Completions](https://developers.openai.c
 
 `GET /acm/v2/comparisons` 列出工作區的比較紀錄。`POST /acm/v2/comparisons` 接受 `title`，要求 `personal:read` 和 `personal:run`，建立各自持久化的 `left_thread` 與 `right_thread`。兩軌沿用各自的 `/acm/v2/threads/<id>/turns` 串流和工作取消 API。比較視圖限定兩台合格 CPU 設備。同一設備的排他守門仍適用。
 
-`POST /acm/v2/model-catalog/search` 接受 `query` 和 `source`（`all`、`ollama` 或 `huggingface`）。`POST /acm/v2/model-catalog/preflight` 接受 `device`、`model` 及適用時的 Hugging Face `revision`。這兩個端點要求工作區讀取權限。搜尋會聯絡所選公開來源。容量預檢只讀取模型庫資訊，無法確認實際模型磁區時回傳 null。
+`POST /acm/v2/model-catalog/search` 接受 `query` 和 `source`（`all`、`ollama` 或 `huggingface`）。`POST /acm/v2/model-catalog/detail` 查詢選定 `provider`、`name`、可選 `version` 和 `quantization` 的中繼資料。`POST /acm/v2/model-catalog/preflight` 接受 `device`、`model` 及適用時的 Hugging Face `revision`。這些端點要求工作區讀取權限。搜尋會聯絡所選公開來源。容量預檢只讀取模型庫資訊，無法確認實際模型磁區時回傳 null。
 
 `/v1/models` 的 personal 模式 ID 以第一個 `/` 分隔設備及模型。模型名稱本身可包含 Ollama 命名空間。個人 API 的請求容量與模型預算契約同時適用。
 

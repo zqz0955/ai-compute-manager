@@ -3,13 +3,13 @@
   "info": {
     "title": "AI Compute Manager local API",
     "version": "2.0.0-rc.5",
-    "description": "IPv4 loopback controller with live observations, simulated execution and optional personal Ollama chat on Windows. Privileged actions and production scheduling remain gated."
+    "description": "IPv4 loopback controller with live observations, simulated execution and optional personal Ollama chat. A configured exact private HTTPS origin can reach the personal workspace through a local proxy. Privileged actions and production scheduling remain gated."
   },
   "servers": [
     {
       "url": "http://127.0.0.1:8787"
     },
-    {"url":"http://127.0.0.1:8793","description":"Windows personal workspace"}
+    {"url":"http://127.0.0.1:8793","description":"Personal workspace on the controller or an SSH local forward"}
   ],
   "security": [
     {
@@ -976,6 +976,55 @@
             }
           }
         }
+      }
+    },
+    "/acm/v2/comparisons": {
+      "get": {
+        "summary":"List saved two-lane comparisons",
+        "x-acm-scope":"personal:read",
+        "responses":{"200":{"description":"Saved comparisons with separate left and right thread IDs"}}
+      },
+      "post": {
+        "summary":"Create two persisted conversations for a CPU comparison",
+        "x-acm-scope":"personal:read and personal:run",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","maxLength":140,"description":"At most 140 UTF-8 bytes"}}
+        }}}},
+        "responses":{"201":{"description":"Comparison created. Submit each lane through its own thread."},"429":{"description":"Dual CPU concurrency is unavailable"}}
+      }
+    },
+    "/acm/v2/model-catalog/search": {
+      "post": {
+        "summary":"Search the selected public model providers",
+        "x-acm-scope":"personal:read",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["query","source"],
+          "properties":{"query":{"type":"string","maxLength":120},"source":{"enum":["all","ollama","huggingface"]}}
+        }}}},
+        "responses":{"200":{"description":"Model candidates and per-source status"},"400":{"description":"Query or source rejected"}}
+      }
+    },
+    "/acm/v2/model-catalog/detail": {
+      "post": {
+        "summary":"Check model versions and a selected quantization from an approved provider",
+        "x-acm-scope":"personal:read",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["provider","name"],
+          "properties":{"provider":{"enum":["ollama","huggingface"]},"name":{"type":"string","maxLength":160},
+            "version":{"type":"string","maxLength":100},"quantization":{"type":"string","maxLength":100}}
+        }}}},
+        "responses":{"200":{"description":"Available revisions or quantizations and verification status"},"400":{"description":"Invalid model identifier"}}
+      }
+    },
+    "/acm/v2/model-catalog/preflight": {
+      "post": {
+        "summary":"Check read-only model metadata, RAM and model store capacity",
+        "x-acm-scope":"personal:read",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["device","model"],
+          "properties":{"device":{"type":"string"},"model":{"type":"string","maxLength":128},"revision":{"type":"string","pattern":"^[a-f0-9]{40}$"}}
+        }}}},
+        "responses":{"200":{"description":"Advisory preflight. Unknown capacity fields are null. Writes require device maintenance."},"404":{"description":"Model or device unavailable"}}
       }
     },
     "/acm/v2/api-keys": {

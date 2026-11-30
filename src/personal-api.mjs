@@ -35,7 +35,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
   let stopping=false;
   const tickets=new Map();
   const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||Boolean(keys&&path==='/v1/acm-connection');
-  const handle=async({req,res,path,search,token,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
+  const handle=async({req,res,path,search,token,local,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
     const match=threadPath.exec(path);
     let before=null;
     if(search){
@@ -75,7 +75,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(path==='/acm/v2/devices'){
       get('personal:read');
       return json(200,{devices:await (backend.resources?.()??backend.devices()),siteConfigured:backend.siteConfigured??(backend!==emptyBackend),
-        browserStopAvailable:!!requestStop,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
+        browserStopAvailable:local&&!!requestStop,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
         hold:backend.hold?.()??null,
         controlled:{status:'HOLD',reason:'H3 / H4 / H5 / CLEANUP'},
         modelChanges:{status:'READ_ONLY',reason:'共用 Ollama 模型庫。新增與移除須於設備維護時核對。'}});
@@ -139,9 +139,24 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       const body=await post('personal:read');
       if(!hasKeys(body,['query','source'])||typeof body.query!=='string'||body.query.length>120||
         /[\u0000-\u001f\u007f]/.test(body.query)||!['all','ollama','huggingface'].includes(body.source)) throw fail('BAD_REQUEST');
-      const result=await catalog.discover(body.query,{source:body.source});
+      let result;
+      try{result=await catalog.discover(body.query,{source:body.source});}
+      catch(error){throw fail(error.status===400?'BAD_REQUEST':'CATALOG_UNAVAILABLE');}
       recheck();
       return json(200,result);
+    }
+    if(path===catalogPath+'detail'){
+      const body=await post('personal:read');
+      if(!hasKeys(body,['provider','name','version','quantization'])||!['ollama','huggingface'].includes(body.provider)||
+        typeof body.name!=='string'||!body.name.trim()||body.name.length>160||
+        [body.version,body.quantization].some(value=>value!==undefined&&(typeof value!=='string'||value.length>100)))
+        throw fail('BAD_REQUEST');
+      let model;
+      try{model=await catalog.detail(body);}
+      catch(error){throw fail(error.status===400?'BAD_REQUEST':error.status===404?'NOT_FOUND':'CATALOG_UNAVAILABLE');}
+      const {name,version,revision,versions,minimumVersion,reason,quantizations,quantization,pullName,size,installable}=model;
+      recheck();
+      return json(200,{name,version,revision,versions,minimumVersion,reason,quantizations,quantization,pullName,size,installable});
     }
     if(path===catalogPath+'preflight'){
       const body=await post('personal:read');
@@ -149,26 +164,30 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
         typeof body.model!=='string'||!personalModelId.test(body.model)||
         (body.model.startsWith('hf.co/')?typeof body.revision!=='string'||!/^[0-9a-f]{40}$/.test(body.revision):body.revision!==undefined))
         throw fail('BAD_REQUEST');
-      const device=(await backend.devices()).find(row=>row.id===body.device);
-      if(!device) throw fail('NOT_FOUND');
+      if(!(await backend.devices()).some(row=>row.id===body.device)) throw fail('NOT_FOUND');
       let model;
       try{model=await catalog.resolve(body.model,{fresh:true,revision:body.revision});}
       catch(error){throw fail(error.code==='CATALOG_NOT_FOUND'?'NOT_FOUND':error.status===400?'BAD_REQUEST':'CATALOG_UNAVAILABLE');}
+      const device=(await backend.devices()).find(row=>row.id===body.device);
+      if(!device) throw fail('NOT_FOUND');
       const existing=device.models.find(row=>row.name.toLowerCase()===model.name.toLowerCase());
       const size=Number.isSafeInteger(model.size)&&model.size>0?model.size:null;
       const installed=Boolean(existing&&existing.digest===model.digest&&existing.size===size);
-      const availableKiB=device.status==='ONLINE'?device.metrics?.availableKiB??null:null;
-      const diskKiB=device.status==='ONLINE'&&!active.size?await backend.modelDisk?.(device.id)??null:null;
+      const sampledAt=device.status==='ONLINE'&&Number.isSafeInteger(device.sampledAt)&&
+        device.sampledAt<=Date.now()&&Date.now()-device.sampledAt<=15000?device.sampledAt:null;
+      const availableKiB=sampledAt===null?null:device.metrics?.availableKiB??null;
+      const diskKiB=sampledAt!==null&&!active.size?await backend.modelDisk?.(device.id)??null:null;
       const requiredRamKiB=size===null?null:memoryFloorKiB(size,2048,0);
       const requiredDiskKiB=size===null?null:2*Math.ceil(size/1024)+1024**2;
       const reasons=[];
       if(!model.installable||!size||!model.digest) reasons.push('模型來源、格式或內容尚待核對。');
+      if(model.minimumVersion) reasons.push('請在設備維護時核對 Ollama 版本是否符合最低要求。');
       if(existing&&!installed) reasons.push('同名模型內容不同，保留目前模型。');
       if(!requiredRamKiB||availableKiB===null||availableKiB<requiredRamKiB) reasons.push('可用 RAM 不足或未知。');
       if(!installed&&(!requiredDiskKiB||diskKiB===null||diskKiB<requiredDiskKiB)) reasons.push('模型庫所在磁區空間不足或未知。');
       recheck();
       return json(200,{device:device.id,model:model.name,digest:model.digest??null,size,installed,license:model.license,
-        minimumVersion:model.minimumVersion??null,availableKiB,requiredRamKiB,diskKiB,requiredDiskKiB,reasons,writeStatus:'DEVICE_MAINTENANCE_REQUIRED'});
+        minimumVersion:model.minimumVersion??null,sampledAt,availableKiB,requiredRamKiB,diskKiB,requiredDiskKiB,reasons,writeStatus:'DEVICE_MAINTENANCE_REQUIRED'});
     }
     if(path==='/acm/v2/threads'){
       if(req.method==='POST'){

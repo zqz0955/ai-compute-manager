@@ -174,7 +174,7 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
 
       if (personal && mode==='read-only' && personal.owns(path)){
         if(!personalChat) route='/acm/v2/personal';
-        await personal.handle({req,res,path,search,token,requireScope,requireMethod,requireNoBody,
+        await personal.handle({req,res,path,search,token,local,requireScope,requireMethod,requireNoBody,
           json:(http,value)=>{json(http,value);status=http;code=null;},
           recheck:()=>{trustedRegistry();authenticate(req.headers.authorization);},
           readBody:()=>readJson(req,{limit,chunked,start:expectContinue?()=>res.writeContinue():undefined}),

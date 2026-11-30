@@ -112,7 +112,7 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
     async modelDisk(){return 9*1024**2;},
     async devices(){
       const model={name:'demo:2b',eligible:true,maxContext:8192,maxOutput:1024};
-      const nx={id:'nx',label:'NX',status:'ONLINE',models:[{...model,gpu:{available:true,maxContext:4096,maxOutput:512}}]};
+      const nx={id:'nx',label:'NX',status:'ONLINE',sampledAt:Date.now(),models:[{...model,gpu:{available:true,maxContext:4096,maxOutput:512}}]};
       return paired?[nx,{id:'nano-a',status:'ONLINE',models:[{...model,maxContext:4096,maxOutput:512},
         {...model,name:'org/demo:2b',maxContext:4096,maxOutput:512}]}]:[nx];
     },
@@ -131,7 +131,11 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
     }
   };
   const catalog={
-    async discover(query){assert.equal(query,'輕量模型');return {models:[],sources:[]};},
+    async discover(query){if(query.startsWith('https:')) throw Object.assign(Error('invalid'),{status:400});
+      assert.equal(query,'輕量模型');return {models:[],sources:[]};},
+    async detail({provider,name,version}){assert.equal(provider,'huggingface');assert.equal(name,'org/demo-gguf');
+      return {name,revision:version,quantizations:['Q4_K_M'],pullName:'hf.co/org/demo-gguf:Q4_K_M',installable:true,
+        internalProviderBody:'omitted'};},
     async resolve(name,options){assert.equal(name,'demo:2b');assert.equal(options.fresh,true);
       return {name,size:1024**3,digest:'d'.repeat(64),license:'Apache-2.0',installable:true};}
   };
@@ -154,10 +158,15 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   const catalogBase='/acm/v2/model-catalog/';
   assert.equal((await request(catalogBase+'search','w',{query:'輕量模型',source:'all'})).status,403);
   assert.equal((await request(catalogBase+'search','u',{query:'輕量模型',source:'all'})).status,200);
+  assert.equal((await request(catalogBase+'search','u',{query:'https://example.test/',source:'ollama'})).status,400);
+  const detail=await (await request(catalogBase+'detail','u',{provider:'huggingface',name:'org/demo-gguf',version:'c'.repeat(40)})).json();
+  assert.deepEqual(detail.quantizations,['Q4_K_M']);
+  assert.equal(detail.internalProviderBody,undefined);
   assert.equal((await request(catalogBase+'preflight','u',{device:'nx',model:['demo:2b']})).status,400);
   const plan=await (await request(catalogBase+'preflight','u',{device:'nx',model:'demo:2b'})).json();
   assert.equal(plan.writeStatus,'DEVICE_MAINTENANCE_REQUIRED');
   assert.equal(plan.diskKiB,9*1024**2);
+  assert.ok(Number.isSafeInteger(plan.sampledAt));
   assert.equal(plan.requiredDiskKiB,3*1024**2);
   assert.ok(plan.reasons.some(reason=>reason.includes('RAM')));
   const thread=(await (await request('/acm/v2/threads','u',{title:'測試對話'})).json()).id;

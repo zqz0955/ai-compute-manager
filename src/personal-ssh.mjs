@@ -456,7 +456,7 @@ export function openSshBackend(sitePath){
 
   async function modelDisk(id){
     const node=config.nodes.get(id);
-    if(!node||reservations?.count||hold()) return null;
+    if(!node||reservations?.count||reservations?.hold()) return null;
     const command='timeout -k 1 7 python3 -I -B -c '+shellQuote(storeCapacitySource)+
       ' '+shellQuote(node.ollamaHost)+' 11434';
     try{
