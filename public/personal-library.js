@@ -33,11 +33,13 @@ export function createModelLibrary({el,node,get,post,gib}){
           if(installing){
             const progress=node('progress');progress.max=row.size;progress.value=result.transferred??0;
             progress.setAttribute('aria-label','傳輸到設備的進度');
-            item.append(progress,' ',node('span','設備校驗完成後可供聊天使用。'),' ',action(row,'取消安裝','cancel'));
+            item.append(progress,' ',node('span',result.verifying?'設備正在驗證模型。':'正在傳輸模型。'));
+            if(!result.verifying) item.append(' ',action(row,'取消安裝','cancel'));
           }
           for(const target of row.targets??[]){
             const device=result.devices.find(device=>device.id===target.id);
-            if(!device||device.models.some(model=>model.digest===row.digest)) continue;
+            if(!device||device.models.some(model=>model.digest===row.digest)||
+              device.unavailable?.some(model=>model.digest===row.digest)) continue;
             const fits=target.fitsDisk&&device.availableKiB>=target.requiredKiB&&device.status==='ONLINE';
             const button=action(row,'安裝到 '+device.label,'install',device);
             button.disabled=!fits||!!result.active;
@@ -57,6 +59,15 @@ export function createModelLibrary({el,node,get,post,gib}){
         for(const model of device.models){
           const row=node('p',model.name+' · '+(model.eligible?'可供聊天與 API · 單次執行後卸載':'待資源或資格確認'));
           const remove=action(model,'從設備移除','delete',device);
+          remove.disabled=!!result.active||device.status!=='ONLINE';
+          row.append(' ',remove);section.append(row);
+        }
+        for(const model of device.unavailable??[]){
+          const pending=model.state==='REMOVAL_PENDING';
+          const partial=model.state==='TRANSFER_INTERRUPTED';
+          const row=node('p',(pending?'移除未完成':partial?'傳輸中斷':'設備模型驗證失敗')+' · SHA-256 '+model.digest);
+          const remove=action({...model,name:'SHA-256 '+model.digest},
+            pending?'繼續移除':partial?'清除未完成傳輸':'移除無法使用的副本','delete',device);
           remove.disabled=!!result.active||device.status!=='ONLINE';
           row.append(' ',remove);section.append(row);
         }

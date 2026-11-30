@@ -313,7 +313,9 @@ export function openSshBackend(sitePath){
 
   async function privateInventory(node){
     const status=JSON.parse(await run(node,machineGate(node)+residentGate(node)+privateCommand(node,'list'),{timeout:20000}));
-    if(!Array.isArray(status.models)||status.models.length>128||
+    if(!Array.isArray(status.models)||status.models.length>128||!Array.isArray(status.unavailable)||status.unavailable.length>128||
+      status.unavailable.some(row=>!sha.test(row?.digest??'')||
+        !['REMOVAL_PENDING','VERIFICATION_FAILED','TRANSFER_INTERRUPTED'].includes(row?.state))||
       ['freeBytes','allocatedBytes','quotaBytes','reserveBytes','installedCount'].some(key=>safeInt(status[key])===null))
       throw fail('MANAGED_MODELS_UNAVAILABLE');
     const names=new Set();

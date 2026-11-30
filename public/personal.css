@@ -57,7 +57,7 @@ nav,.thread-list{display:grid;gap:5px}
 .compare-answer article+article{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
 #catalog-results{display:grid;gap:8px;overflow-wrap:anywhere}
 #catalog-plan{overflow-wrap:anywhere}
-#library-plan,#library-jobs{overflow-wrap:anywhere}
+#library-plan,#library-jobs,#library-devices{overflow-wrap:anywhere}
 #library-jobs{display:grid;gap:8px}
 #library-jobs progress{max-width:100%}
 .empty{margin:auto;text-align:center;padding:42px 12px;color:var(--muted)}

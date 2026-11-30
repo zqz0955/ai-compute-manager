@@ -27,7 +27,7 @@ manifest = json.dumps(dict(schemaVersion=2, mediaType="application/vnd.docker.di
 identity = hashlib.sha256(manifest).hexdigest()
 name = "fixture:tiny"
 def transfer(contents):
-    return str(len(manifest)).encode()+b"\n"+manifest+config+contents
+    return str(len(manifest)).encode()+b"\n"+manifest+config+contents+b"ACM1"
 def command(action, *args, stream=b"", maximum=1024**3):
     sys.argv = ["worker", action, str(root), "e"*64, str(maximum), *args]
     sys.stdin = type("Input", (), {"buffer": io.BytesIO(stream)})()
@@ -43,6 +43,8 @@ namespace["model_info"] = lambda *args: (4096, ["completion"])
 size = str(len(config)+len(layer))
 assert command("install", identity, name, size, stream=transfer(layer[:-1])) == 53
 assert not list(root.iterdir())
+assert command("install", identity, name, size, stream=transfer(layer)[:-4]) == 53
+assert not list(root.iterdir())
 assert command("install", identity, name, size, stream=transfer(b"x"*len(layer))) == 53
 assert not list(root.iterdir())
 assert command("install", identity, name, size, stream=transfer(layer))["state"] == "INSTALLED"
@@ -52,9 +54,19 @@ assert command("install", identity, name, size, stream=transfer(layer)) == 53
 blob = next((root / identity / "models/blobs").glob("*"))
 blob.write_bytes(b"x"*blob.stat().st_size)
 assert not command("list")["models"]
+assert command("list")["unavailable"] == [{"digest": identity, "state": "VERIFICATION_FAILED"}]
 assert command("list")["allocatedBytes"] == int(size)
+(root / identity).rename(root / (".removing-" + identity))
+assert command("list")["unavailable"] == [{"digest": identity, "state": "REMOVAL_PENDING"}]
+assert command("install", identity, name, size, stream=transfer(layer)) == 53
 assert command("delete", identity)["state"] == "REMOVED"
 assert not list(root.iterdir())
+partial = root / (".incoming-" + identity)
+partial.mkdir()
+assert command("list")["unavailable"] == [{"digest": identity, "state": "TRANSFER_INTERRUPTED"}]
+assert command("delete", identity)["state"] == "REMOVED"
+assert command("install", identity, name, size, stream=transfer(layer))["state"] == "INSTALLED"
+assert command("delete", identity)["state"] == "REMOVED"
 lock = root / "active-engine"
 lock.write_text("fixture interrupted worker")
 assert command("list") == 46

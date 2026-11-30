@@ -97,9 +97,10 @@ test('model library refuses drift, cancels, verifies downloads, resumes intact l
     await assert.rejects(async()=>library.remove(identity),{code:'BUSY'});
     const parts=[];
     for await(const part of input) parts.push(part);
+    assert.throws(()=>library.cancel(identity),{code:'MODEL_INSTALL_COMMITTED'});
     return Buffer.concat(parts);
   });
-  assert.deepEqual(installed,Buffer.concat([Buffer.from(manifest.length+'\n'),manifest,config,weights]));
+  assert.deepEqual(installed,Buffer.concat([Buffer.from(manifest.length+'\n'),manifest,config,weights,Buffer.from('ACM1')]));
   unlinkSync(join(root,identity,weightName));
   assert.equal((await wait(library,'INCOMPLETE')).failure,'MISMATCH');
   assert.equal((await library.start(plan)).state,'DOWNLOADING');

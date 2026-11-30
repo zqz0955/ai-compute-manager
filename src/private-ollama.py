@@ -119,7 +119,7 @@ def used(root):
             if blobs.exists():
                 exact_dir(blobs)
                 total += sum(exact_file(item)[1] for item in blobs.iterdir())
-            entries += bool(final)
+            entries += 1
     return total, entries
 
 
@@ -183,7 +183,8 @@ def model_info(port, name, digest, size):
 
 def install(root, engine_digest, ceiling, digest, name, size):
     target = root / digest
-    if target.exists():
+    retired = root / (".removing-" + digest)
+    if target.exists() or target.is_symlink() or retired.exists() or retired.is_symlink():
         refuse(53)
     for path in root.iterdir():
         if HEX.fullmatch(path.name) and json_file(path / "receipt.json")["name"] == name:
@@ -227,7 +228,7 @@ def install(root, engine_digest, ceiling, digest, name, size):
             if hashed.hexdigest() != blob[7:]:
                 refuse(53)
             pins[blob] = exact_file(output)
-        if sys.stdin.buffer.read(1):
+        if sys.stdin.buffer.read(4) != b"ACM1" or sys.stdin.buffer.read(1):
             refuse(53)
         with path.open("xb") as file:
             file.write(raw)
@@ -311,22 +312,35 @@ def main():
     if action == "list" and not args:
         total, count = used(root)
         models = []
+        unavailable = []
         for path in root.iterdir():
+            retired = re.fullmatch(r"\.removing-([a-f0-9]{64})", path.name)
+            if retired:
+                exact_dir(path)
+                unavailable.append(dict(digest=retired[1], state="REMOVAL_PENDING"))
+                continue
+            partial = re.fullmatch(r"\.incoming-([a-f0-9]{64})", path.name)
+            if partial:
+                exact_dir(path)
+                unavailable.append(dict(digest=partial[1], state="TRANSFER_INTERRUPTED"))
+                continue
             if not HEX.fullmatch(path.name):
                 continue
             try:
                 row = managed(root, path.name)
                 models.append({key: row[key] for key in ("name", "digest", "size", "modelContext", "capabilities")})
             except (OSError, KeyError, ValueError, TypeError, SystemExit):
-                continue
+                unavailable.append(dict(digest=path.name, state="VERIFICATION_FAILED"))
         disk = shutil.disk_usage(root).free
-        return dict(models=models, freeBytes=disk, allocatedBytes=total, quotaBytes=ceiling, installedCount=count,
+        return dict(models=models, unavailable=unavailable, freeBytes=disk, allocatedBytes=total, quotaBytes=ceiling, installedCount=count,
                     reserveBytes=RESERVE)
     digest, *details = args
     if not HEX.fullmatch(digest):
         refuse(52)
     if action == "delete" and not details:
         target, retired = root / digest, root / (".removing-" + digest)
+        if not target.exists() and not retired.exists():
+            target = root / (".incoming-" + digest)
         if target.exists():
             exact_dir(target)
             if retired.exists():

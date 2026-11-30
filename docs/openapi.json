@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AI Compute Manager local API",
-    "version": "2.0.0-rc.6",
+    "version": "2.0.0-rc.7",
     "description": "IPv4 loopback controller with live observations, simulated execution and optional personal Ollama chat. A configured exact private HTTPS origin can reach the personal workspace through a local proxy. Privileged actions and production scheduling remain gated."
   },
   "servers": [

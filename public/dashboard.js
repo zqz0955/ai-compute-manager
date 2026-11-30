@@ -246,7 +246,7 @@ function renderDashboard() {
   const nodes = rows(data?.nodes);
   const options = nodes.map(node => [node.id, node.name || node.id]);
   const mode = modeOf(data?.mode);
-  el('mode').textContent = data ? display(data.version) + ' · ' + mode : 'v2.0.0-rc.6 · 尚未連線';
+  el('mode').textContent = data ? display(data.version) + ' · ' + mode : 'v2.0.0-rc.7 · 尚未連線';
   el('mode-notice').hidden = !data;
   el('mode-notice').dataset.mode = data?.mode || '';
   el('mode-notice').textContent = data?.mode === 'simulation'

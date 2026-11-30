@@ -53,6 +53,7 @@ const errors = {
   MODEL_DOWNLOAD_CHANGED:[409,'官方模型內容或容量與已確認的下載計畫不符'],
   MANAGED_MODELS_UNAVAILABLE:[503,'設備私人模型庫未啟用或需要維護核對'],
   DEVICE_MODEL_CONFLICT:[409,'設備模型的摘要、格式或名稱不符'],
+  MODEL_INSTALL_COMMITTED:[409,'設備已開始最終核對，這次安裝已無法取消'],
   MODEL_LAYER_MISMATCH:[502,'模型層大小或 SHA-256 不符'],
   OLLAMA_UPSTREAM:[502,'Ollama 回報推論失敗'],
   OLLAMA_HTTP:[502,'Ollama HTTP 請求失敗'],

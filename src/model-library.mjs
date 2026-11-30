@@ -160,6 +160,7 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
     return {enabled:true,limits,availableBytes:diskAvailable(),reserveBytes,
       allocatedBytes:current.reduce((sum,row)=>sum+row.record.size,0),
       active:active?.digest??null,installing:active?.installing??false,transferred:active?.installing?active.received:null,
+      verifying:active?.verifying??false,
       jobs:current.map(({record,ready,failure,removing})=>({
       ...record,state:removing?'REMOVAL_PENDING':ready?'READY':active?.digest===record.digest?'DOWNLOADING':'INCOMPLETE',
       received:ready?record.size:active?.digest===record.digest?active.received:null,
@@ -275,6 +276,7 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
 
   function cancel(digest){
     if(!active||active.digest!==digest) throw fail('NOT_FOUND');
+    if(active.verifying) throw fail('MODEL_INSTALL_COMMITTED');
     active.controller.abort();
     return {digest,state:'CANCELLING'};
   }
@@ -306,6 +308,10 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
           if(now.mtimeNs!==pin.id.mtimeNs||now.ctimeNs!==pin.id.ctimeNs) throw fail('MODEL_LAYER_MISMATCH');
         }finally{await fd.close();}
       }
+      signal.throwIfAborted();
+      // 只有控制器完整讀取並核對檔案身分後，設備才會收到安裝確認。
+      operation.verifying=true;
+      yield Buffer.from('ACM1');
     }
     try{return await dispatch(record,archive(),signal);}
     finally{active=null;operation.done.resolve();}
