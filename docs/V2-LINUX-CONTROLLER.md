@@ -61,6 +61,8 @@ Use the offline `backup` command on the stopped source and transfer the full dir
 
 ## NX 安裝與原控制器交接
 
+正式切換前，依 [設備端派送權與回滾](V2-DISPATCH-OWNERSHIP.md) 核對 Windows 與 Linux 的獨立鑑權與各設備清場。
+
 `tools/linux/install-controller.sh verify <source.tar> <source-sha256> <node-arm64.tar.xz>` 可以在 NX 上先核對兩個封裝。由有管理權的操作員把 `verify` 換成 `stage`，便可建立專用服務帳號、全新私有資料槽與停用的 systemd 單元。命令會拒絕同名安裝、已有服務帳號及占用的預設埠。重複執行前先查明已完成的階段，保留原始備份及既有程序。
 
 啟動時，既有 Windows RC3 會因 NX 上的 `acm*.service` 而拒絕派送到 NX。啟動驗收應安排短維護窗口，開始前確認 NX 沒有執行中工作或清場保留。暫時用 `systemctl start acm-controller` 驗證，結束時用 `systemctl stop acm-controller`，然後確認原控制器的 NX 路徑恢復。跨重啟及這項相容性問題解決後，再啟用開機自啟。若要讀取資源開銷，可用 `systemctl show acm-controller -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak -p IOReadBytes -p IOWriteBytes`，按兩次採樣差及實際間隔計算，平台缺少的計數標成未知。
