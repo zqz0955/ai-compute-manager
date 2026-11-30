@@ -15,7 +15,8 @@
 1. 在 NX、Nano A 各自準備獨立且已測試可登入的管理入口。原 Windows 派送 Key 如同時用於管理，先以另一把 Key 建立並驗證維護通道。Windows ZeroTier 工作區使用獨立轉送身分，該身分只允許連到控制器 loopback。
 2. 每台設備準備只供 Linux 派送的獨立 SSH Key 與非 root 執行身分。Windows 端的派送 Key、Linux 派送 Key、管理 Key 及遠端工作區轉送 Key 使用不同身分。Nano A 的執行與資源能力須個別驗證。
 3. 比對設備的 `/etc/machine-id` 摘要、兩把公鑰與實際 SSH 連線位址。盤點有效的 SSH 服務、舊版派送入口、備援 Key 或 SSH CA。任何能重新建立相同派送權的未知入口保持 HOLD。
-4. 使用已審查、可回復的配置方式，讓同一個設備的派送連線都受下列指令約束。先核對現行有效撤銷政策，保留既有拒絕清單。設備有不同的既有撤銷路徑、例外規則或其他 SSH 派送入口時，先解決衝突再改配置。
+4. 查明舊派送 Key 是否由 Windows SSH Agent、一般管理入口或其他工作共用。若有共用，先驗證兩台設備各自獨立的管理登入與 sudo，再把已知的一般管理入口遷至獨立身分。驗證缺項時保留原 Key 與 Windows 派送權。
+5. 用 `python3 -I -B tools/linux/device-dispatch-fence.py <plan> render-match` 產生僅涵蓋兩個派送帳號的 `Match User` 設定片段。先在候選設定執行 `sshd -t`，並逐一比對兩個派送帳號與至少一個其他帳號的有效設定。載入前保留既有拒絕清單與完整備份。設備有不同的既有撤銷路徑、例外規則或其他 SSH 派送入口時，先解決衝突。派送帳號的有效設定應為下列路徑。
 
 ```text
 RevokedKeys /etc/ssh/acm-dispatch-fence/revoked.keys

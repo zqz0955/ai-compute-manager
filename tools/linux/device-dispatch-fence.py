@@ -86,6 +86,13 @@ def effective_policy(authority, revoked_path, effective_config):
             raise ValueError("FENCE_SSH_POLICY_MISMATCH")
 
 
+def scoped_policy(authority):
+    # 共享維護 Key 只在本次涉及的派送帳號撤銷，其他帳號保留既有政策。
+    users = sorted({context.split(",", 1)[0].removeprefix("user=")
+                    for context in authority[2].values()})
+    return f"Match User {','.join(users)}\n    RevokedKeys {ROOT / FILE}\n"
+
+
 def device_sshd_config(context):
     output = subprocess.run(
         ["/usr/sbin/sshd", "-T", "-C", context], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -222,21 +229,28 @@ def main():
     sub.add_parser("initialize")
     sub.add_parser("status")
     sub.add_parser("check-sshd")
+    sub.add_parser("render-match")
     sub.add_parser("hold").add_argument("expected_epoch", type=int)
     grant = sub.add_parser("grant")
     grant.add_argument("expected_epoch", type=int)
     grant.add_argument("target", choices=("windows", "linux"))
     args = parser.parse_args()
     try:
+        descriptor = os.open(args.plan, OPEN | os.O_RDONLY)
+        with os.fdopen(descriptor, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                raise ValueError("FENCE_PLAN_FORMAT")
+            data = source.read(8193)
+        authority = plan(data, sha(Path("/etc/machine-id").read_bytes()))
+        if args.action == "render-match":
+            print(scoped_policy(authority), end="")
+            return
         if os.geteuid() != 0:
             raise ValueError("FENCE_ROOT_REQUIRED")
         for parent in reversed(ROOT.parents):
             details = parent.lstat()
             if (not stat.S_ISDIR(details.st_mode) or details.st_uid != 0 or details.st_mode & 0o022):
                 raise ValueError("FENCE_UNSAFE_ANCESTOR")
-        with args.plan.open("rb") as source:
-            data = source.read(8193)
-        authority = plan(data, sha(Path("/etc/machine-id").read_bytes()))
         if args.action in ("check-sshd", "hold", "grant"):
             effective_policy(authority, ROOT / FILE, device_sshd_config)
         action = "status" if args.action == "check-sshd" else args.action

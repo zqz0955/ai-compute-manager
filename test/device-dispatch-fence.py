@@ -106,6 +106,14 @@ class FenceTests(unittest.TestCase):
             fence["effective_policy"](self.authority, Path("/approved/keys"), lambda _: "revokedkeys none\n")
         fence["effective_policy"](self.authority, Path("/approved/keys"), lambda _: "revokedkeys /approved/keys\n")
 
+    def test_revocation_snippet_targets_only_the_two_dispatch_accounts(self):
+        value = enrollment(self.windows, self.linux)
+        value["linuxSsh"] = {**value["linuxSsh"], "user": "acm-linux"}
+        authority = fence["plan"](json.dumps(value).encode(), "a"*64)
+        self.assertEqual(fence["scoped_policy"](authority),
+                         "Match User acm-linux,acm-test\n"
+                         "    RevokedKeys /etc/ssh/acm-dispatch-fence/revoked.keys\n")
+
 
 if __name__ == "__main__":
     WORK = Path(sys.argv.pop(1)).resolve(strict=True)
