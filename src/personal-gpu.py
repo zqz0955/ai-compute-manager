@@ -23,6 +23,9 @@ CUDA = Path("/usr/local/lib/ollama/cuda_jetpack6/libggml-cuda.so")
 CUDA_SHA = "07e4d5a134c70b2b367146708bfc71c473498fce11e0937c2092d107ed867729"
 ORIGINAL = Path("/usr/share/ollama/.ollama/models")
 MANIFEST = Path("manifests/registry.ollama.ai/library/qwen3.5/2b-q4_K_M")
+RESIDENT_PROOF = Path("/etc/acm-personal-gpu.json")
+RESIDENT_DEVICES = ("/dev/nvmap", "/dev/nvhost-ctrl-gpu", "/dev/nvhost-as-gpu",
+                    "/dev/nvhost-gpu", "/dev/nvhost-tsg-gpu")
 MIN_AVAILABLE = 8 * 1024 * 1024
 STOP_AVAILABLE = 6 * 1024 * 1024
 
@@ -52,48 +55,17 @@ def identity(path):
 
 def assets(root, prepare):
     private_dir(root.parent)
+    if prepare and not root.exists():
+        # 準備中斷不會留下同名半成品，正式路徑只在完整驗證後出現。
+        with tempfile.TemporaryDirectory(prefix=".prepare-gpu-", dir=root.parent) as directory:
+            staged = Path(directory) / "gpu"
+            copy_assets(staged)
+            assets(staged, False)
+            if root.exists() or root.is_symlink():
+                raise ValueError("asset destination changed")
+            staged.rename(root)
     models = root / "models"
     seal = root / "assets.json"
-    if prepare and not root.exists():
-        original_manifest = ORIGINAL / MANIFEST
-        if sha(original_manifest) != MANIFEST_SHA:
-            raise ValueError("manifest digest")
-        manifest = json.loads(original_manifest.read_bytes())
-        blobs = [manifest["config"], *manifest["layers"]]
-        if sum(x["size"] for x in blobs) > 3 * 1024**3 or shutil.disk_usage(root.parent).free < 4 * 1024**3:
-            raise ValueError("disk budget")
-        root.mkdir(mode=0o700)
-        (models / MANIFEST).parent.mkdir(parents=True, mode=0o700)
-        (models / "blobs").mkdir(mode=0o700)
-        entries = {}
-        for entry in blobs:
-            match = re.fullmatch(r"sha256:([a-f0-9]{64})", entry["digest"])
-            if not match:
-                raise ValueError("blob digest")
-            digest = match[1]
-            relative = Path("blobs") / ("sha256-" + digest)
-            source, destination = ORIGINAL / relative, models / relative
-            if source.stat().st_size != entry["size"]:
-                raise ValueError("blob size")
-            # 複製已核對的內容，臨時引擎無法寫回共享模型庫。
-            with source.open("rb") as buf, destination.open("xb") as out:
-                shutil.copyfileobj(buf, out, 1048576)
-                out.flush()
-                os.fsync(out.fileno())
-            if sha(destination) != digest:
-                raise ValueError("copied blob digest")
-            destination.chmod(0o400)
-            entries[str(relative)] = identity(destination)
-        target = models / MANIFEST
-        shutil.copyfile(original_manifest, target)
-        if sha(target) != MANIFEST_SHA:
-            raise ValueError("copied manifest digest")
-        target.chmod(0o400)
-        entries[str(MANIFEST)] = identity(target)
-        with seal.open("x") as file:
-            json.dump(entries, file)
-            file.flush()
-            os.fsync(file.fileno())
     private_dir(root)
     entries = json.loads(seal.read_text())
     if len(entries) != 8 or any(
@@ -104,6 +76,61 @@ def assets(root, prepare):
     if sha(models / MANIFEST) != MANIFEST_SHA or any(identity(models / name) != record for name, record in entries.items()):
         raise ValueError("asset identity")
     return models
+
+
+def copy_assets(root):
+    models = root / "models"
+    seal = root / "assets.json"
+    original_manifest = ORIGINAL / MANIFEST
+    if sha(original_manifest) != MANIFEST_SHA:
+        raise ValueError("manifest digest")
+    manifest = json.loads(original_manifest.read_bytes())
+    blobs = [manifest["config"], *manifest["layers"]]
+    if sum(x["size"] for x in blobs) > 3 * 1024**3 or shutil.disk_usage(root.parent).free < 4 * 1024**3:
+        raise ValueError("disk budget")
+    root.mkdir(mode=0o700)
+    (models / MANIFEST).parent.mkdir(parents=True, mode=0o700)
+    (models / "blobs").mkdir(mode=0o700)
+    entries = {}
+    for entry in blobs:
+        match = re.fullmatch(r"sha256:([a-f0-9]{64})", entry["digest"])
+        if not match:
+            raise ValueError("blob digest")
+        digest = match[1]
+        relative = Path("blobs") / ("sha256-" + digest)
+        source, destination = ORIGINAL / relative, models / relative
+        if source.stat().st_size != entry["size"]:
+            raise ValueError("blob size")
+        # 複製已核對的內容，臨時引擎無法寫回共享模型庫。
+        with source.open("rb") as buf, destination.open("xb") as out:
+            shutil.copyfileobj(buf, out, 1048576)
+            out.flush()
+            os.fsync(out.fileno())
+        if sha(destination) != digest:
+            raise ValueError("copied blob digest")
+        destination.chmod(0o400)
+        entries[str(relative)] = identity(destination)
+    target = models / MANIFEST
+    shutil.copyfile(original_manifest, target)
+    if sha(target) != MANIFEST_SHA:
+        raise ValueError("copied manifest digest")
+    target.chmod(0o400)
+    entries[str(MANIFEST)] = identity(target)
+    with seal.open("x") as file:
+        json.dump(entries, file)
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def qualified_resident():
+    info = RESIDENT_PROOF.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or
+            info.st_mode & 0o022 or info.st_size > 2048):
+        return False
+    evidence = json.loads(RESIDENT_PROOF.read_bytes())
+    expected = {"version": 1, "machineSha256": sha(Path("/etc/machine-id")), "model": MODEL,
+                "assetSha256": MANIFEST_SHA, "engineSha256": ENGINE_SHA, "cudaSha256": CUDA_SHA}
+    return evidence == expected and all(os.access(path, os.R_OK | os.W_OK) for path in RESIDENT_DEVICES)
 
 
 def mem():
@@ -140,8 +167,7 @@ def main():
     resident = sys.argv[2:] == ["resident"]
     root = Path("/var/lib/acm-models/gpu") if resident else Path.home().resolve() / ".local/share/acm-personal-gpu-v1"
     if action == "check" and resident:
-        if not all(os.access(path, os.R_OK | os.W_OK) for path in
-                   ("/dev/nvhost-ctrl-gpu", "/dev/nvhost-as-gpu", "/dev/nvmap")):
+        if not qualified_resident():
             return 49
         assets(root, False)
         return 0
@@ -155,6 +181,8 @@ def main():
         assets(root, True)
         return 0
     if action not in ("trial", "generate"):
+        return 49
+    if resident and action == "generate" and not qualified_resident():
         return 49
     models = assets(root, False)
     raw = sys.stdin.buffer.read(65537)
@@ -319,21 +347,21 @@ def main():
     return 0
 
 
-for name in ("SIGTERM", "SIGINT", "SIGHUP"):
-    signal.signal(getattr(signal, name), terminated)
-
-try:
-    resident_run = sys.argv[2:] == ["resident"] and sys.argv[1] in ("trial", "generate")
-    marker = Path("/var/lib/acm-models/active-engine")
-    if resident_run:
-        private_dir(marker.parent)
-        with marker.open("x") as stream:
-            stream.write("ACM GPU cleanup required\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-    code = main()
-    if resident_run and code in (0, 47, 48):
-        marker.unlink()
-    sys.exit(code)
-except (OSError, ValueError, KeyError, TypeError, KeyboardInterrupt):
-    sys.exit(49)
+if __name__ == "__main__":
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        signal.signal(getattr(signal, name), terminated)
+    try:
+        resident_run = sys.argv[2:] == ["resident"] and sys.argv[1] in ("trial", "generate")
+        marker = Path("/var/lib/acm-models/active-engine")
+        if resident_run:
+            private_dir(marker.parent)
+            with marker.open("x") as stream:
+                stream.write("ACM GPU cleanup required\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        code = main()
+        if resident_run and code in (0, 47, 48):
+            marker.unlink()
+        sys.exit(code)
+    except (OSError, ValueError, KeyError, TypeError, KeyboardInterrupt):
+        sys.exit(49)

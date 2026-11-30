@@ -1,6 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {fail,publicError} from './api-error.mjs';
-import {contexts,maximumOutput,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages,contextBaseOverhead,contextMessageOverhead,personalModelId,memoryFloorKiB} from './personal-limits.mjs';
+import {contexts,maximumOutput,maximumPromptBytes,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages,contextBaseOverhead,contextMessageOverhead,personalModelId,memoryFloorKiB} from './personal-limits.mjs';
 import {complete,createCompletionStream,hasKeys,personalBodyLimit} from './inference-http.mjs';
 import {placePersonal} from './personal-placement.mjs';
 import {createCatalog} from './model-catalog.mjs';
@@ -39,8 +39,10 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
   const targets=(devices,size)=>devices.filter(node=>node.privateModels).map(node=>{
     const {freeBytes,reserveBytes,quotaBytes,allocatedBytes,memoryFloorKiB:floor}=node.privateModels;
     const availableKiB=node.metrics?.availableKiB??null,requiredKiB=memoryFloorKiB(size,contexts[0],floor);
+    const diskRequiredBytes=size+reserveBytes,quotaRemainingBytes=Math.max(0,quotaBytes-allocatedBytes);
     return {id:node.id,label:node.label,status:node.status,availableKiB,requiredKiB,
-      fitsDisk:freeBytes>=size+reserveBytes&&quotaBytes>=allocatedBytes+size};
+      diskAvailableBytes:freeBytes,diskRequiredBytes,quotaRemainingBytes,
+      fitsDisk:freeBytes>=diskRequiredBytes&&quotaRemainingBytes>=size};
   });
   const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||Boolean(keys&&path==='/v1/acm-connection');
   const handle=async({req,res,path,search,token,local,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
@@ -239,24 +241,31 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       catch(error){throw fail(error.code==='CATALOG_NOT_FOUND'?'NOT_FOUND':error.status===400?'BAD_REQUEST':'CATALOG_UNAVAILABLE');}
       const device=(await backend.devices()).find(row=>row.id===body.device);
       if(!device) throw fail('NOT_FOUND');
-      const existing=device.models.find(row=>row.name.toLowerCase()===model.name.toLowerCase());
       const size=Number.isSafeInteger(model.size)&&model.size>0?model.size:null;
+      const target=library&&model.installable&&size&&!model.name.includes('/')&&size<=library.list().limits.maxModelBytes?
+        targets([device],size)[0]:null;
+      const modelName=target?'private/'+model.name:model.name;
+      const existing=device.models.find(row=>row.name.toLowerCase()===modelName.toLowerCase());
       const installed=Boolean(existing&&existing.digest===model.digest&&existing.size===size);
       const sampledAt=device.status==='ONLINE'&&Number.isSafeInteger(device.sampledAt)&&
         device.sampledAt<=Date.now()&&Date.now()-device.sampledAt<=15000?device.sampledAt:null;
       const availableKiB=sampledAt===null?null:device.metrics?.availableKiB??null;
-      const diskKiB=sampledAt!==null&&!active.size?await backend.modelDisk?.(device.id)??null:null;
-      const requiredRamKiB=size===null?null:memoryFloorKiB(size,2048,0);
-      const requiredDiskKiB=size===null?null:2*Math.ceil(size/1024)+1024**2;
+      const diskKiB=target?Math.floor(target.diskAvailableBytes/1024):
+        sampledAt!==null&&!active.size?await backend.modelDisk?.(device.id)??null:null;
+      const requiredRamKiB=target?.requiredKiB??(size===null?null:memoryFloorKiB(size,2048,0));
+      const requiredDiskKiB=target?Math.ceil(target.diskRequiredBytes/1024):size===null?null:2*Math.ceil(size/1024)+1024**2;
       const reasons=[];
       if(!model.installable||!size||!model.digest) reasons.push('模型來源、格式或內容尚待核對。');
       if(model.minimumVersion) reasons.push('請在設備維護時核對 Ollama 版本是否符合最低要求。');
       if(existing&&!installed) reasons.push('同名模型內容不同，保留目前模型。');
       if(!requiredRamKiB||availableKiB===null||availableKiB<requiredRamKiB) reasons.push('可用 RAM 不足或未知。');
       if(!installed&&(!requiredDiskKiB||diskKiB===null||diskKiB<requiredDiskKiB)) reasons.push('模型庫所在磁區空間不足或未知。');
+      if(target&&target.quotaRemainingBytes<size&&!installed) reasons.push('設備私人模型庫額度不足。');
       recheck();
       return json(200,{device:device.id,model:model.name,digest:model.digest??null,size,installed,license:model.license,
-        minimumVersion:model.minimumVersion??null,sampledAt,availableKiB,requiredRamKiB,diskKiB,requiredDiskKiB,reasons,writeStatus:'DEVICE_MAINTENANCE_REQUIRED'});
+        minimumVersion:model.minimumVersion??null,sampledAt,availableKiB,requiredRamKiB,diskKiB,requiredDiskKiB,reasons,
+        writeStatus:target?'PRIVATE_LIBRARY':'DEVICE_MAINTENANCE_REQUIRED',
+        ...(target?{quotaRemainingBytes:target.quotaRemainingBytes}:{} )});
     }
     if(path==='/acm/v2/threads'){
       if(req.method==='POST'){
@@ -282,7 +291,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       for(const [name,choices] of groups)
         if(choices.length>1) data.push({id:'auto/'+name,object:'model',created:0,owned_by:'acm-personal-ollama',
           acm_context:Math.max(...choices.map(row=>row.acm_context)),
-          acm_max_output:Math.max(...choices.map(row=>row.acm_max_output))});
+          acm_max_output:Math.max(...choices.map(row=>row.acm_max_output)),
+          acm_gpu:choices.find(row=>row.acm_gpu?.available)?.acm_gpu??null});
       recheck();
       keys?.record(token);
       return json(200,{object:'list',data,acm_limits:{
@@ -329,7 +339,9 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       typeof model!=='string'||!personalModelId.test(model)) throw fail('MODEL_UNAVAILABLE');
     if(thread){
       if(!store.hasThread(thread)) throw fail('NOT_FOUND');
-      if(!text(body.content,8192)) throw fail('BAD_REQUEST');
+      if(typeof body.content==='string'&&Buffer.byteLength(body.content)>maximumPromptBytes)
+        throw fail('BODY_LIMIT',{reason:'message_size',limitBytes:maximumPromptBytes,receivedBytes:Buffer.byteLength(body.content)});
+      if(!text(body.content,maximumPromptBytes)) throw fail('BAD_REQUEST');
     }
     const messages=thread?[{role:'user',content:body.content}]:submitted;
     const held=backend.hold?.();
@@ -344,7 +356,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       device:requestedDevice,model,processor:requestedProcessor,context:body.context,maxTokens:requestedTokens,
       inputTokens:contextCost(messages),priorTurnCosts,
       devices,active:[...active.values()].map(entry=>entry.activity),limit,
-      history:requestedDevice==='auto'?store.tasks():[]
+      history:requestedDevice==='auto'||requestedProcessor==='auto'?store.tasks():[]
     });
     const parameters={context,maxTokens,temperature,topP,processor};
     if(contextTurns) messages.unshift(...prior.slice(-contextTurns*2));

@@ -9,6 +9,8 @@ try {
   const rows=await backend.devices();
   const devices=rows.map(({id,status,ollama,sampledAt,models,privateModels})=>({
     id,status,ollama,sampledAt,installed:models.length,
+    eligibleCpu:models.filter(model=>model.eligible).length,
+    eligibleGpu:models.filter(model=>model.gpu?.available).length,
     privateModels:privateModels?{freeBytes:privateModels.freeBytes,allocatedBytes:privateModels.allocatedBytes,
       quotaBytes:privateModels.quotaBytes}:null
   }));

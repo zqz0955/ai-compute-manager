@@ -1,8 +1,8 @@
-# AI Compute Manager v2.0.0-rc.7
+# AI Compute Manager v2.0.0
 
 ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
 
-這是 **V2.0 預發布版**。已核對的個人設備可以手動選擇或使用自動選擇。啟用兩台獨立設備後，可各跑一份 CPU 工作。GPU 僅支援個別合格的個人執行路徑。
+已核對的個人設備可以手動選擇或使用自動選擇。啟用兩台獨立設備後，可各跑一份 CPU 工作。NX 個人 GPU 只適用已完成實機 offload 與清場驗收的硬體、模型及設備權限組合。
 
 在工作區的 **API 管理** 可線上建立、輪替與撤銷 Key，設定名稱、1～720 小時效期及模型讀取／聊天權限。連線測試、模型 ID 和串接範例都在同一頁。
 
@@ -26,6 +26,6 @@ $node = (Get-Command node).Source
 - [安全政策](SECURITY.md) · [授權與第三方元件](docs/LICENSE-REVIEW.md) · [版本紀錄](CHANGELOG.md)
 - [English](README.en.md)
 
-Linux ARM64 參考部署已驗證常駐服務重開機、NX 與 Nano A 的個人 CPU 並行，以及 Windows 筆電經私人網路的行動熱點連線。手機私人 HTTPS 和 Linux GPU 需要各自驗收。共用模型庫變更與 H3、H4、H5、CLEANUP 依各自守門處理。[Linux 控制器操作與回復](docs/V2-LINUX-CONTROLLER.md)
+Linux ARM64 參考部署已驗證常駐服務重開機、NX 與 Nano A 的個人 CPU 並行，以及 Windows 筆電經私人網路的行動熱點連線。手機私人 HTTPS 可採用經核准的私人代理。GPU 能力按設備獨立驗收。共用模型庫變更與 H3、H4、H5、CLEANUP 依各自守門處理。[Linux 控制器操作與回復](docs/V2-LINUX-CONTROLLER.md)
 
 ACM 專案原創且可授權的檔案採 [Apache-2.0](LICENSE)。安裝檔不含 Node.js、Ollama、模型及私人站點資料。

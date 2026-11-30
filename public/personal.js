@@ -82,8 +82,8 @@ async function request(path,body,method=body===undefined?'GET':'POST'){
 const get=async path=>(await request(path)).json();
 const post=async(path,body)=>(await request(path,body)).json();
 const apiCenter=createApiCenter({get,post,request,notice});
-const modelCatalog=createModelCatalog({el,node,post,deviceOptions,gib});
 const modelLibrary=createModelLibrary({el,node,get,post,gib});
+const modelCatalog=createModelCatalog({el,node,post,deviceOptions,gib,planDownload:modelLibrary.planDownload});
 window.addEventListener('pagehide',()=>apiCenter.clear());
 
 function routePage(){
@@ -153,7 +153,6 @@ function modelParameters(){
   else context.value=String(Math.min(4096,max));
   context.disabled=!allowed.length;
   output.max=String(gpu?.maxOutput??selected?.maxOutput??512);
-  if(output.valueAsNumber>Number(output.max)) output.value=output.max;
   controls();
 }
 function renderModel(){
@@ -509,7 +508,7 @@ el('composer').addEventListener('submit',async event=>{
     const context=response.headers.get('x-acm-context-turns');
     const availableTurns=response.headers.get('x-acm-available-context-turns');
     const actualProcessor=response.headers.get('x-acm-processor');
-    el('chat-hint').textContent='本輪帶入 '+(context??'0')+(availableTurns===null?'':' / '+availableTurns)+' 組先前對話 · '+(response.headers.get('x-acm-context')??selection.context)+' token 上下文 · '+(response.headers.get('x-acm-device')??selection.device)+' · '+(actualProcessor??'cpu').toUpperCase();
+    el('chat-hint').textContent='本輪帶入 '+(context??'0')+(availableTurns===null?'':' / '+availableTurns)+' 組先前對話 · '+(response.headers.get('x-acm-context')??selection.context)+' token 上下文 · 輸出上限 '+response.headers.get('x-acm-max-tokens')+' tokens · '+(response.headers.get('x-acm-device')??selection.device)+' · '+(actualProcessor??'cpu').toUpperCase();
     await readStream(response,fragment=>{
       text+=fragment;
       answer.textContent=text;

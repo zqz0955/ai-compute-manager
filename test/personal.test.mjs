@@ -195,8 +195,10 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
     context:2048,max_tokens:512});
   assert.equal(invalid.status,400);
   assert.equal((await invalid.json()).error.code,'CONTEXT_LIMIT');
-  assert.equal((await request(path,'u',{device:'nx',model:'demo:2b',content:'試算',
-    context:4096,max_tokens:2048})).status,400);
+  const deviceLimit=await request(path,'u',{device:'nx',model:'demo:2b',content:'試算',
+    context:4096,max_tokens:2048});
+  assert.equal(deviceLimit.status,409);
+  assert.equal((await deviceLimit.json()).error.details.maxOutputTokens,1024);
   const longView=await (await request('/acm/v2/threads/'+thread)).json();
   assert.deepEqual(longView.turns.at(-1).parameters,{context:4096,maxTokens:512,temperature:.2,topP:.8,processor:'cpu'});
   const gpu=await request('/v1/chat/completions','w',{model:'nx/demo:2b',processor:'auto',

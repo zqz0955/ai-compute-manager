@@ -97,8 +97,7 @@ export function createModelLibrary({el,node,get,post,gib}){
     return button;
   }
 
-  form.onsubmit=async event=>{
-    event.preventDefault();
+  async function checkPlan(targetId){
     if(check.disabled) return;
     const epoch=generation;busy=true;controls();plan.textContent='正在核對官方下載資訊…';
     try{
@@ -112,9 +111,11 @@ export function createModelLibrary({el,node,get,post,gib}){
         const option=node('option',target.label+(fits(target)?'':' · 容量或連線未就緒'));
         option.value=target.id;option.disabled=!fits(target);device.append(option);
       }
+      if([...device.options].some(option=>option.value===targetId&&!option.disabled)) device.value=targetId;
       assignment.append(device);
       plan.replaceChildren(node('p',result.name+' · '+gib(result.size)+' · 授權 '+result.license),
         node('p','SHA-256 '+result.digest,'muted'),...(device.options.length>1?[assignment]:[]),button);
+      if(targetId) button.focus();
       button.onclick=async()=>{
         button.disabled=true;
         try{
@@ -124,8 +125,15 @@ export function createModelLibrary({el,node,get,post,gib}){
       };
     }catch(error){if(epoch===generation) plan.textContent=error.message;}
     finally{busy=false;controls();}
-  };
+  }
+  form.onsubmit=event=>{event.preventDefault();void checkPlan();};
   tag.oninput=()=>plan.replaceChildren();
   return {refresh,poll(){if(state?.active) void refresh();},
+    async planDownload(name,targetId){
+      await refresh();
+      tag.value=name;
+      if(check.disabled){tag.focus();return;}
+      await checkPlan(targetId);
+    },
     clear(){generation++;state=null;preferred=null;form.reset();status.textContent='';plan.replaceChildren();jobs.replaceChildren();devices.replaceChildren();controls();}};
 }

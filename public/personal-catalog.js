@@ -1,4 +1,4 @@
-export function createModelCatalog({el,node,post,deviceOptions,gib}){
+export function createModelCatalog({el,node,post,deviceOptions,gib,planDownload}){
   const endpoint='/acm/v2/model-catalog/';
   const search=el('model-search'),preflight=el('model-preflight');
   const status=el('catalog-status'),results=el('catalog-results'),plan=el('catalog-plan');
@@ -88,11 +88,18 @@ export function createModelCatalog({el,node,post,deviceOptions,gib}){
       if(generation!==epoch) return;
       const capacity=(label,available,required)=>label+' '+gib(available===null?null:available*1024)+' 可用 / '+
         gib(required===null?null:required*1024)+' 估計需求';
-      plan.replaceChildren(node('p',data.device+' / '+data.model+' · '+(data.installed?'已安裝，摘要相符':'待設備維護確認')),
+      const privateTarget=data.writeStatus==='PRIVATE_LIBRARY';
+      plan.replaceChildren(node('p',data.device+' / '+data.model+' · '+(data.installed?'已安裝，摘要相符':privateTarget?'可核對私人安裝':'待設備維護確認')),
         node('p',capacity('RAM',data.availableKiB,data.requiredRamKiB)+' · '+capacity('模型磁區',data.diskKiB,data.requiredDiskKiB)),
         node('p','RAM 採樣時間 '+(data.sampledAt===null?'未知':new Date(data.sampledAt).toLocaleTimeString()),'muted'),
         node('p','授權 '+(data.license??'未知')+(data.minimumVersion?' · Ollama 最低版本 '+data.minimumVersion:'')+(data.digest?' · SHA-256 '+data.digest:'')),
         ...data.reasons.map(reason=>node('p',reason,'muted')));
+      if(privateTarget&&!data.installed){
+        plan.append(node('p','設備額度剩餘 '+gib(data.quotaRemainingBytes),'muted'));
+        const button=node('button','核對私人下載');button.type='button';
+        button.onclick=()=>void planDownload(data.model,data.device);
+        plan.append(button);
+      }
     }catch(error){if(generation===epoch) plan.textContent=error.message;}
     finally{checking=false;controls();}
   };

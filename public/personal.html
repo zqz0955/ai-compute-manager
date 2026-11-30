@@ -10,7 +10,7 @@
 <body>
   <a class="skip" href="#workspace">跳至工作區</a>
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>2.0.0-rc.7</small></div></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><div>AI Compute Manager<small>2.0.0</small></div></div>
     <nav aria-label="工作區">
       <button class="nav current" data-page="overview" aria-current="page">設備總覽</button>
       <button class="nav" data-page="monitor">即時監控</button>
@@ -84,7 +84,7 @@
         <div id="messages" class="messages" role="log" aria-label="對話內容" aria-live="polite"></div>
         <form id="composer" class="composer" method="post" autocomplete="off">
           <label for="prompt" class="sr-only">訊息</label>
-          <textarea id="prompt" maxlength="8192" rows="3" required placeholder="輸入訊息"></textarea>
+          <textarea id="prompt" maxlength="32768" rows="3" required placeholder="輸入訊息"></textarea>
           <div class="composer-bar">
             <details>
               <summary>推論參數</summary>
@@ -92,7 +92,7 @@
                 <label>上下文<select id="model-context"><option value="4096">4,096 tokens</option></select></label>
                 <label>溫度<input id="temperature" type="number" min="0" max="1" step="0.1" value="0.2"></label>
                 <label>Top-p<input id="top-p" type="number" min="0.05" max="1" step="0.05" value="0.9"></label>
-                <label>輸出 token 上限<input id="max-tokens" type="number" min="1" max="1024" value="512" placeholder="自動"></label>
+                <label>輸出 token 上限<input id="max-tokens" type="number" min="1" max="4096" placeholder="自動"></label>
               </div>
             </details>
             <button id="cancel-job" type="button" hidden disabled>取消輸出</button>
@@ -121,8 +121,8 @@
           <p id="compare-readiness" class="muted" role="status"></p>
           <form id="compare-composer" class="composer" method="post" autocomplete="off">
             <label for="compare-prompt">共用提示</label>
-            <textarea id="compare-prompt" rows="3" maxlength="8192" required></textarea>
-            <div class="composer-bar"><label>每軌輸出 token 上限<input id="compare-budget" type="number" min="1" max="1024" placeholder="自動"></label>
+            <textarea id="compare-prompt" rows="3" maxlength="32768" required></textarea>
+            <div class="composer-bar"><label>每軌輸出 token 上限<input id="compare-budget" type="number" min="1" max="4096" placeholder="自動"></label>
               <button id="compare-send" type="submit" class="primary" disabled>同時送出</button></div>
           </form>
         </section>

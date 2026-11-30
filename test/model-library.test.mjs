@@ -31,6 +31,22 @@ test('auto placement can expand the context and preserve more complete conversat
   assert.deepEqual([explicit.context,explicit.retainedTurns,explicit.maxTokens],[4096,1,512]);
 });
 
+test('auto GPU keeps its own budget and explicit larger requests use qualified CPU',()=>{
+  const [maxContext,maxOutput]=[16384,2048];
+  const model={name,eligible:true,maxContext,maxOutput,gpu:{available:true,maxContext:4096,maxOutput:512}};
+  const preferences={device:'small',model:name,processor:'auto',inputTokens:900,active:[],limit:2,history:[],
+    devices:[{id:'small',status:'ONLINE',models:[model]}]};
+  const normal=placePersonal(preferences);
+  assert.deepEqual([normal.processor,normal.maxTokens,normal.context],['gpu',512,4096]);
+  const longer=placePersonal({...preferences,maxTokens:1800,context:16384});
+  assert.deepEqual([longer.processor,longer.maxTokens,longer.context],['cpu',1800,16384]);
+  const history=placePersonal({...preferences,priorTurnCosts:[3800]});
+  assert.deepEqual([history.processor,history.retainedTurns,history.maxTokens],['cpu',1,1024]);
+  const busy=placePersonal({...preferences,active:[{device:'other',processor:'cpu'}]});
+  assert.equal(busy.processor,'cpu');
+  assert.throws(()=>placePersonal({...preferences,processor:'gpu',maxTokens:1800}),{code:'CAPACITY_UNAVAILABLE'});
+});
+
 async function wait(library,state){
   for(let attempt=0;attempt<200;attempt++){
     const row=library.list().jobs[0];

@@ -86,6 +86,14 @@ Run `tools/linux/install-controller.sh verify` with the source tar, source SHA-2
 
 After device dispatch handover, an administrator can create `/var/lib/acm-models` owned by the dedicated executor with mode 0700. Verify the root-owned Ollama binary and set `privateModels` on the opted-in resident site node with its `engineSha256` and `quotaBytes`. Enable this per device. The device uses the existing dispatch authority, reserves local free disk and keeps its private engine on loopback. If interruption leaves `active-engine`, follow device cleanup and dispatch-hold recovery before reuse.
 
+### NX 個人 GPU
+
+這個路徑適用已接管的 Orin NX、指定 Qwen 2B、固定 Ollama/CUDA 摘要及專用執行帳號。管理員完成冷備份、停止常駐控制器並核對排他派送權後，可使用 `tools/linux/qualify-nx-gpu.sh trial <站點檔> <新證據目錄>`。試跑使用私有引擎與等同既有模型的副本，檢查實際 offload、共享記憶體餘裕、卸載及程序群結束。此模式完成後還原本次裝置 ACL。
+
+取得常駐授權後可使用 `enable` 模式。它在試跑通過後保存 root 擁有的現役回條，以及只適用這組 GPU 裝置和執行帳號的 udev 規則。接著在已通過核對的 NX 站點加入 `gpu: true` 並啟動控制器。要停用，先正常停止服務，以原證據目錄執行 `restore` 並移除站點旗標。證據目錄位於本次 ACM 管理者擁有的發布目錄內，結尾為 `gpu-trial`。既有 H3、H4、H5 和 CLEANUP 守門繼續各自生效。
+
+For the qualified NX configuration only, `trial` runs the pinned Qwen 2B model with temporary per-device ACLs while the controller is stopped. `enable` additionally records a root-owned qualification and a narrow udev rule after successful offload and cleanup. Configure the matching resident site node with `gpu: true` after qualification. `restore` revokes the persistent integration during a clean maintenance window. The device account and its ACL do not confer controlled GPU hard-memory isolation. [udev rules](https://www.freedesktop.org/software/systemd/man/latest/udev.html)
+
 ### 私人 HTTPS
 
 手機可使用私人網路上的反向代理服務。反向代理只綁定該私人網路的位址，將外部 Host 原樣轉給本機 ACM 的 8793，停用自動 HTTP 導向監聽。為手機安裝信任的私人 CA，並以 `node tools/rc.mjs private-origin <安裝目錄> https://<私人主機名>:<埠>` 設定唯一來源。確認其他介面無法連到該代理埠，並獨立測試手機瀏覽器與 API 串流。

@@ -94,7 +94,7 @@ test('device worker publishes only verified weights, detects drift and retains c
 test('only an owner can assign verified models to a provisioned device',async t=>{
   const sha='e'.repeat(64), model={name:'fixture:tiny',digest:sha,size:25,state:'READY'};
   const pending=Promise.withResolvers(),calls=[];
-  const node={id:'worker',label:'Fixture',status:'ONLINE',metrics:{availableKiB:8*1024**2},models:[],
+  const node={id:'worker',label:'Fixture',status:'ONLINE',sampledAt:Date.now(),metrics:{availableKiB:8*1024**2},models:[],
     privateModels:{freeBytes:12*1024**3,reserveBytes:1024**3,allocatedBytes:0,quotaBytes:8*1024**3,memoryFloorKiB:1024**2}};
   const limits={maxModelBytes:1024**3,maxEntries:4,maxTotalBytes:1024**3};
   const library={list:()=>({jobs:[model],limits}),install:(_id,dispatch)=>dispatch(model,[],new AbortController().signal)};
@@ -123,6 +123,7 @@ test('only an owner can assign verified models to a provisioned device',async t=
   const plan=await (await request('o',{action:'plan',name:model.name})).json();
   assert.equal(plan.targets[0].id,'worker');
   assert.equal(plan.targets[0].fitsDisk,true);
+  assert.equal(plan.targets[0].diskRequiredBytes,model.size+node.privateModels.reserveBytes);
   assert.ok(plan.targets[0].availableKiB>=plan.targets[0].requiredKiB);
   assert.equal((await request('o',install)).status,202);
   const current=await (await request('o')).json();

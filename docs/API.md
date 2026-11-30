@@ -20,7 +20,9 @@ SDK 的 Base URL 應設定為 `http://127.0.0.1:8793/v1`。SDK 會附加 `/chat/
 
 ## 個人 Chat Completions 請求預算
 
-個人 `POST /v1/chat/completions` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB，再按實際設備及模型檢查 Context 和輸出預算。個人路徑的模型配置上限為 8,192 context／1,024 輸出，設備可要求更低。
+個人 `POST /v1/chat/completions` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB。個人 CPU 路徑的設定上限為 32,768 Context 與 4,096 輸出。實際額度依設備設定、模型 metadata、目前可用記憶體及訊息長度決定。工作區每則訊息上限為 32 KiB。
+
+使用 `processor: "auto"` 會分別評估 CPU 與 GPU 的預算，優先保留已完成的多輪內容。明確指定的 Context 或輸出上限必須完整被設備接受，超出設備預算回報 `409 CAPACITY_UNAVAILABLE`。單次生成的保存回應另受位元組上限保護。Linux NX 個人 GPU 只提供有獨立資格的模型、權限與資產組合。 [個人 GPU 操作](V2-LINUX-CONTROLLER.md#nx-個人-gpu)
 
 `413 BODY_LIMIT` 附 `details.reason` 以及適用的 `limitBytes`、`receivedBytes` 或 `maxMessages`。固定長度的 receivedBytes 來自 Content-Length，chunked 則為收到的資料量。`400 CONTEXT_LIMIT` 回傳估算輸入、選定 Context、預留輸出及可用輸入預算。估算以 UTF-8 位元組和額外模板餘裕計算，實際 token 用量由 Ollama 終態回報。ACM API 拒絕整份超限請求，並要求 Ollama 停用自動截斷及 Context shifting。使用較小批次或較高且合格的 Context 再送出。
 

@@ -140,7 +140,10 @@ dialog legend{color:var(--muted);font-size:.88rem}
   body{display:block}
   .sidebar{position:static;height:auto;overflow:visible;padding:10px 12px;gap:9px;border-right:0;border-bottom:1px solid var(--line)}
   .sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
-  .nav{width:auto;padding:3px 4px;text-align:center}
+  .nav{width:auto;min-height:44px;padding:3px 4px;text-align:center}
+  input,select,textarea{max-width:100%;font-size:16px}
+  .composer-bar button,.dialog-actions button,.api-test button{min-height:44px}
+  .parameters label{min-width:0}
   .thread-list{display:flex;overflow:auto}
   .thread{width:auto;max-width:140px}
   .page,.login,.notice{width:calc(100% - 24px)}

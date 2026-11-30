@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AI Compute Manager local API",
-    "version": "2.0.0-rc.7",
+    "version": "2.0.0",
     "description": "IPv4 loopback controller with live observations, simulated execution and optional personal Ollama chat. A configured exact private HTTPS origin can reach the personal workspace through a local proxy. Privileged actions and production scheduling remain gated."
   },
   "servers": [
@@ -1116,7 +1116,7 @@
     "/v1/chat/completions": {
       "post": {
         "summary": "Run a chat completion or stream its result",
-        "description":"Personal mode uses Ollama and requires personal:run, a device/model or auto/model ID, supports processor (cpu, gpu, auto), and accepts an available per-model context and generated-token budget, up to 8192 and 1024 on the reference NX profile. Personal POST accepts up to 256 KiB JSON with Content-Length or one HTTP/1.1 chunked framing. Messages and context have separate limits. A site can opt in to two independent CPU jobs. GPU runs exclusively.",
+        "description":"Personal mode uses Ollama and requires personal:run, a device/model or auto/model ID, and an available per-model context and output budget. CPU configuration ceilings are 32768 context and 4096 output; current device and model budgets may be lower. Processor supports cpu, gpu and auto. Personal POST accepts up to 256 KiB JSON with Content-Length or one HTTP/1.1 chunked framing. Messages and context have separate limits. A site can opt in to two independent CPU jobs. Qualified personal GPU runs exclusively.",
         "x-acm-scope": "models:run (simulation), personal:run (personal)",
         "parameters": [
           {
