@@ -72,6 +72,7 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         siteConfigured:!!site,
         maxParallel:site?.maxParallel??1,
         devices:async()=>await site?.devices()??[],
+        modelDisk:id=>site?.modelDisk(id)??null,
         resources:async()=>{
           const pinned=personalSamples.length?personalSamples:await site?.devices()??[];
           const existing=new Set(pinned.map(row=>row.id.toLowerCase()));
