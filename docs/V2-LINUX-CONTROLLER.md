@@ -34,6 +34,8 @@ sh start.sh "$HOME/acm-install/config.json" "$HOME/acm-site/site.json"
 
 ## 私人連線、啟停與回復
 
+已有 ZeroTier 私人網路的部署可沿用該網路承載可信 SSH。參見 [ACM 與 ZeroTier 接入、手機 HTTPS 和驗收](V2-ZEROTIER.md)。
+
 在有核對過的 SSH 路徑上，由筆電或 API 客戶端建立 local forward。手機需支援本機轉送的 SSH 客戶端，並在實際外部網路驗證。跟原工作區一樣使用固定 loopback Base URL。
 
 ```sh
