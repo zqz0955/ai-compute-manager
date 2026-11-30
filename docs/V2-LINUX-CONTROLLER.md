@@ -56,3 +56,15 @@ Pin the OpenSSH executable and verified known-hosts file by SHA-256. Keep the si
 Forward local TCP port 8793 over verified SSH as shown above. Then use `http://127.0.0.1:8793/personal` and `http://127.0.0.1:8793/v1`. Keep application and Ollama listeners private. Offsite and phone use each require acceptance. Install the systemd unit only as an authorized deployment with a dedicated service identity and pinned code and runtime.
 
 Use the offline `backup` command on the stopped source and transfer the full directory privately. Run `restore <backup> <new-install> --linux-personal` on Linux. This preserves SQLite and key usage metadata, drops Windows-only sampling, and revokes imported credentials in the copy. Issue fresh credentials from the new slot. Keep the source and backup for rollback. Use `lock-status` and the explicit, archival `recover-lock` command to recover an exited owner.
+
+## NX 安裝與原控制器交接
+
+`tools/linux/install-controller.sh verify <source.tar> <source-sha256> <node-arm64.tar.xz>` 可以在 NX 上先核對兩個封裝。由有管理權的操作員把 `verify` 換成 `stage`，便可建立專用服務帳號、全新私有資料槽與停用的 systemd 單元。命令會拒絕同名安裝、已有服務帳號及占用的預設埠。重複執行前先查明已完成的階段，保留原始備份及既有程序。
+
+啟動時，既有 Windows RC3 會因 NX 上的 `acm*.service` 而拒絕派送到 NX。啟動驗收應安排短維護窗口，開始前確認 NX 沒有執行中工作或清場保留。暫時用 `systemctl start acm-controller` 驗證，結束時用 `systemctl stop acm-controller`，然後確認原控制器的 NX 路徑恢復。跨重啟及這項相容性問題解決後，再啟用開機自啟。若要讀取資源開銷，可用 `systemctl show acm-controller -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak -p IOReadBytes -p IOWriteBytes`，按兩次採樣差及實際間隔計算，平台缺少的計數標成未知。
+
+正式資料移轉前，從來源控制器正常停止並完成離線封存。Linux 先用新資料槽驗證 SQLite 與憑證重新核發，任一階段失敗就保留原槽。Linux 的唯讀運作和復原驗收不能產生推論資格。要切換派送，須先證明原 Windows 路徑已失去派送能力、兩台設備各自的清場狀態可核對，以及回滾在 Linux 已停止且設備空閒後才恢復原派送。原 RC3 的本機資源狀態、保留標記與同機服務檢查持續生效。
+
+### Staging and handover
+
+Run `tools/linux/install-controller.sh verify` with the source tar, source SHA-256 and pinned ARM64 Node archive. An administrator can use the same arguments with `stage` to create a dedicated account, a fresh private slot and a disabled service. RC3 currently blocks dispatch to a host with a running ACM system unit. Use an agreed maintenance window for a temporary start, then stop the unit and verify that Windows can use NX again. Grant startup persistence only once the dispatch conflict is resolved. Keep the cold source backup and original slot. Handover requires positive source fencing and device cleanup evidence before enabling Linux dispatch.
