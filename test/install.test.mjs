@@ -48,6 +48,30 @@ async function install(t, { data = [], other = [], simulation = false } = {}) {
   return { fixture, path, result };
 }
 
+test('回滾保留兩代退休身分，停用備份內所有憑證並保留最新冷備份',async t=>{
+  const files=['config.json','tokens.json','backup-manifest.json'];
+  const {fixture,path}=await install(t,{other:[
+    ...['before','after'].flatMap(dir=>files.map(file=>join(dir,file))),
+    ...stateFiles.map(file=>join('restored',file))
+  ]});
+  const before=join(fixture.root,'before'),after=join(fixture.root,'after'),restored=join(fixture.root,'restored');
+  command('token','issue',path,'reader-before','manage:read');
+  command('backup',path,before);
+  await recordDirectories(fixture,before,join(before,'data'));
+  command('token','revoke',path,'reader-before');
+  command('token','issue',path,'later-retired','manage:read');
+  command('token','revoke',path,'later-retired');
+  command('token','issue',path,'later-active','manage:read');
+  command('backup',path,after);
+  await recordDirectories(fixture,after,join(after,'data'));
+  const result=command('restore',before,restored,'--retire-from',after);
+  await recordDirectories(fixture,restored,join(restored,'data'));
+  assert.equal(result.activeTokens,0);
+  assert.deepEqual(JSON.parse(readFileSync(join(restored,'tokens.json'))).revokedIds.sort(),['later-active','later-retired','reader-before']);
+  denied('TOKEN_ID_ALREADY_ASSIGNED','token','issue',restored,'LATER-RETIRED','manage:read');
+  assert.equal(command('rollback-check',path,after).status,'IDENTICAL_SNAPSHOT');
+});
+
 test('Windows 本機監控安裝旗標寫入明確設定，其他平台拒絕配置', async t => {
   const fixture = await createWorkspaceFixture('jcm-acm-monitor-', stateFiles.map(name => join('install', name)));
   t.after(() => fixture.clean());

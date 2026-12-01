@@ -105,6 +105,19 @@ function Confirm-AcmOffline($Current) {
 function New-AcmBackupPath {
     return (Join-Path $Root ('backup-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)))
 }
+function Backup-AcmCurrent($Current,[string]$Destination) {
+    $null=Invoke-AcmRc $Current.code @('backup',$Current.install,$Destination)
+    if ((Invoke-AcmRc $Current.code @('rollback-check',$Current.install,$Destination)).status -cne 'IDENTICAL_SNAPSHOT') {
+        throw '目前資料與冷備份不同，已停止切換。'
+    }
+}
+function Restore-AcmSlot($Next,[string]$Snapshot,[string]$Latest) {
+    $restored=Invoke-AcmRc $publisherRoot @('restore',$Snapshot,$Next.install,'--retire-from',$Latest)
+    if ($restored.status -cne 'RESTORED_OFFLINE' -or $restored.activeTokens -cne 0) {
+        throw '還原槽的憑證退休狀態待核對，已停止切換。'
+    }
+    Complete-AcmSlot $Next
+}
 
 if ($Action -eq 'Menu') {
     Write-Host '1. 建立備份   2. 還原備份   3. 升級   4. 備份目前資料並還原舊槽   5. 簽發 API 憑證   6. 開啟私人 SSH 轉送   7. 更新程式（保留憑證）   8. 以舊版程式還原備份'
@@ -151,10 +164,11 @@ try {
             Confirm-AcmOffline $current
             $restoreCode=if($Source){$Source}else{$current.code}
             Confirm-AcmCode $restoreCode
+            $latest=New-AcmBackupPath
+            Backup-AcmCurrent $current $latest
             $next=New-AcmSlot $restoreCode
-            $null=Invoke-AcmRc $next.code @('restore',$Backup,$next.install)
-            Complete-AcmSlot $next
-            Write-Host ('還原完成 ' + $next.name + '，原安裝 ' + $current.name)
+            Restore-AcmSlot $next $Backup $latest
+            Write-Host ('還原完成 ' + $next.name + '，原安裝 ' + $current.name + '，最新冷備份 ' + $latest)
         }
         'Upgrade' {
             Confirm-AcmCode $Source
@@ -187,19 +201,12 @@ try {
             Confirm-AcmCode $previous.code
             Confirm-AcmOffline $previous
             if (!$Backup) { $Backup=New-AcmBackupPath }
-            $null=Invoke-AcmRc $current.code @('backup',$current.install,$Backup)
-            if ((Invoke-AcmRc $current.code @('rollback-check',$current.install,$Backup)).status -cne 'IDENTICAL_SNAPSHOT') {
-                throw '目前資料與冷備份不同，已停止切換。'
-            }
+            Backup-AcmCurrent $current $Backup
             # 從舊資料建立新槽，避免重新啟用在升級後已撤銷的憑證。
             $snapshot=New-AcmBackupPath
             $null=Invoke-AcmRc $previous.code @('backup',$previous.install,$snapshot)
             $next=New-AcmSlot $previous.code
-            $restored=Invoke-AcmRc $previous.code @('restore',$snapshot,$next.install)
-            if ($restored.status -cne 'RESTORED_OFFLINE' -or $restored.activeTokens -cne 0) {
-                throw '還原槽的憑證退休狀態待核對，已停止切換。'
-            }
-            Complete-AcmSlot $next
+            Restore-AcmSlot $next $snapshot $Backup
             Write-Host ('已還原至 ' + $next.name + '，已簽發新工作區憑證。升級後的資料保存在 ' + $current.name + ' 和 ' + $Backup)
         }
         'ApiKey' {

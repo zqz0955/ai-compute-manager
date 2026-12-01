@@ -206,9 +206,14 @@ async function readBackup(input) {
   return { root, manifest, layout, config, tokens };
 }
 
-async function restore(input, output, {linuxPersonal=false}={}) {
+async function restore(input, output, {linuxPersonal=false,retireFrom}={}) {
   const target = newDestination(localTarget(input), output);
   const source=await readBackup(input);
+  if(retireFrom){
+    newDestination(localTarget(retireFrom),target);
+    const latest=await readBackup(retireFrom);
+    return restoreFrom(source,target,source.config.value,latest.tokens.value);
+  }
   if(!linuxPersonal) return restoreFrom(source,target);
   if(process.platform!=='linux'||!source.config.value.personal||source.config.value.mode!=='read-only')
     throw Error('LINUX_PERSONAL_RESTORE_REQUIRED');
@@ -218,12 +223,18 @@ async function restore(input, output, {linuxPersonal=false}={}) {
   return {...await restoreFrom(source,target,portableConfig),windowsMonitorRemoved:windowsLocal===true};
 }
 
-async function restoreFrom(source, target, config=source.config.value) {
+async function restoreFrom(source, target, config=source.config.value, latest) {
   const {modelLibrary,modelLibraryCapacity,...restoredConfig}=config;
   const archived = source.tokens.value;
-  const registry = validateTokens({ version: 1, tokens: [], revokedIds: [
-    ...(archived.revokedIds ?? []), ...archived.tokens.map(row => row.id),
-  ], ...(archived.apiKeys?{apiKeys:archived.apiKeys}:{}) });
+  // 撤銷身分不分大小寫。保留資料來源原本的拼法，供舊版 API Key 中繼資料比對。
+  const retired=new Map();
+  for(const registry of latest?[archived,latest]:[archived]){
+    for(const id of [...(registry.revokedIds??[]),...registry.tokens.map(row=>row.id)]){
+      if(!retired.has(id.toLowerCase())) retired.set(id.toLowerCase(),id);
+    }
+  }
+  const registry = validateTokens({ version: 1, tokens: [], revokedIds:[...retired.values()],
+    ...(archived.apiKeys?{apiKeys:archived.apiKeys}:{}) });
   const runtimeFile = name => name.startsWith('data/') || name === storageSealName;
   const files = source.layout.files.filter(runtimeFile);
   const root = initStorage(target, source.layout.directories);
@@ -406,7 +417,7 @@ const usage = [
   'setup <new-dir> [--simulation|--personal] [--monitor-local]', 'doctor <dir>',
   'token issue <dir> <id> <scope[,scope...]> [ttl-hours]',
   'token rotate <dir> <id> [ttl-hours]', 'token revoke <dir> <id>',
-  'backup <dir> <new-backup-dir>', 'restore <backup-dir> <new-dir> [--linux-personal]',
+  'backup <dir> <new-backup-dir>', 'restore <backup-dir> <new-dir> [--linux-personal | --retire-from <latest-backup-dir>]',
   'upgrade <dir> <new-backup-dir> <new-install-dir>',
   'migration-check <dir>', 'personal-migrate <staged-dir>', 'rollback-check <dir> <backup-dir>',
   'private-origin <dir> <https-origin|off>',
@@ -425,6 +436,8 @@ function main(args) {
   if (command === 'setup' && args.length >= 2 && args.length <= 5) return setup(path, args.slice(2));
   if (command === 'restore' && (args.length===3||args.length===4&&extra[0]==='--linux-personal'))
     return restore(path,option,{linuxPersonal:args.length===4});
+  if(command==='restore'&&args.length===5&&extra[0]==='--retire-from')
+    return restore(path,option,{retireFrom:extra[1]});
   if (command === 'upgrade' && args.length === 4) {
     return useInstallation(path, context => upgrade(context, option, extra[0]));
   }
