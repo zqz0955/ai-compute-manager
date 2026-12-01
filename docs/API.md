@@ -8,6 +8,8 @@ V2.0 個人模式在 8793 提供真實 `GET /v1/models` 與 `POST /v1/chat/compl
 
 ## 個人 API Key
 
+自 2.1 起，用量以 schema 4 和工作一起提交。API Key 的即時權限、輪替與撤銷仍由已核對的憑證登錄決定。
+
 工作區擁有者可透過 `/acm/v2/api-keys` 建立和查詢 Key，以 `/{id}/rotate` 和 `/{id}/revoke` 輪替或撤銷。此介面須具 `personal:read` 與 `personal:stop`。Key 可別授權 `models`（列出模型）與 `chat`（Chat Completions 和自有工作的取消）。舊 `personal:run` 專用憑證對應兩種權限，建立時間及遮蔽尾碼可能缺資料。
 
 `GET /v1/acm-connection` 使用專用 Key，驗證有效性、可用權限及目前是否有合格推論設備，無模型載入。請求總數計入已授權且完成核對的模型清單、連線測試與已受理聊天。完成後記錄成功或失敗，以及引擎實際回報的輸入與輸出 token。用量按 Key 識別累積，輪替保留歷史。工作區登入憑證不列入統計。登錄保留最近的撤銷用量，累計明細滿 256 筆會先移除最早的撤銷明細，撤銷記錄仍有效。

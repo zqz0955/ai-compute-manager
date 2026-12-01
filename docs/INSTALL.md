@@ -38,6 +38,10 @@ uninstall 預覽與 --apply 僅針對已核對的安裝入口與憑證。資料�
 
 ## 備份、升級與回滾
 
+V2.1 使用個人資料庫 schema 4。回到 V2.0 前，先停止 V2.1，將完整 schema 4 安裝、升級後的對話、用量和模型庫另行冷備份並驗證。以 V2.0 工具將升級前的 schema 3 冷備份還原至新槽；從還原槽簽發新的工作區憑證和 API Key。保存 schema 4 副本供查閱或重新升級，V2.0 工作區只顯示該 schema 3 備份當時的資料。
+
+V2.1 uses personal database schema 4. Before returning to V2.0, stop V2.1 and verify a cold copy of the entire upgraded installation and model stores, including conversations and key usage added after migration. Use the V2.0 tools to restore the pre-upgrade schema 3 backup to a fresh slot and issue new workspace and API credentials there. Retain the schema 4 copy for retrieval or a later upgrade. The V2.0 workspace displays data up to the schema 3 backup.
+
 1. 正常停止目前候選，取得 cold backup。備份核對主庫、存在的 sidecar、設定、資產及 SHA。
 2. 準備新程式目錄及新資料目錄。核對新封包後，使用 restore 建立互不共用的資料副本。備份不重啟程式。
 3. 在新副本執行 migration-check，再以獨立埠驗收版本、歷史、模型拒絕和 HOLD。未知 schema 版本維持 HOLD。既有保留紀錄、持久化鎖與稽核以原樣移交。

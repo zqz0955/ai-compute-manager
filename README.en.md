@@ -1,4 +1,4 @@
-# AI Compute Manager v2.0.0
+# AI Compute Manager v2.1.0
 
 Download and verify official Ollama models in the [private model library](docs/V2-MODEL-LIBRARY.md). The Linux systemd installer supports both x86-64 and ARM64.
 
@@ -28,7 +28,8 @@ $node = (Get-Command node).Source
 - Once dispatched, cancellation stops delivery and waits for terminal cleanup. Ambiguous resource state keeps the persistent reservation. The personal paths do not grant H3/H4/H5 or CLEANUP qualifications.
 - Compare two approved CPU nodes in a shared-prompt view with independent streaming, cancellation, history and timing. Search the Ollama and Hugging Face catalogs and check device capacity before model maintenance. Shared-library download and deletion require authorized device maintenance. [Historical feature mapping](docs/V2-FEATURE-HISTORY.md)
 - The reference Linux ARM64 deployment verified systemd reboot, parallel NX and Nano A CPU jobs, and Windows access over a private overlay from a cellular hotspot. Linux GPU and actual phone access have separate acceptance requirements. [Linux operations and recovery](docs/V2-LINUX-CONTROLLER.md) · [Private HTTPS setup](docs/V2-PRIVATE-HTTPS.md)
-- Keep a cold backup and the original code before updating. The comparison database migration adds schema version 3. Use the previous release's cold backup if reverting to a version that only accepts schema 2. Archive newer conversations before restoring the earlier slot.
+- Version 2.1 stores new API key usage in personal SQLite schema 4. It batches streamed text with a fresh authorization check on delivery and fetches the model inventory and residency in one SSH session per device. A catalog preflight reports the private library startup error when its storage is unavailable.
+- Keep the 2.0 code and a verified cold backup before upgrading. To return to 2.0, cold-back up the complete 2.1 state first, preserve newer conversations and usage records, then restore the pre-upgrade backup into a new directory with 2.0. A restored installation retires every archived key. Issue a fresh workspace credential and separately scoped API keys. Keep the private model library in its own backup. Windows site v4 CPU dispatch still requires physical qualification on a separately commissioned device.
 
 [Operator guide](docs/V2-OPERATIONS.md) · [OpenAPI](docs/openapi.json) · [Architecture](docs/ARCHITECTURE.md) · [Compatibility matrix](docs/COMPATIBILITY.md) · [Security policy](SECURITY.md) · [繁體中文](README.md)
 

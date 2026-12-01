@@ -91,6 +91,27 @@ test('device worker publishes only verified weights, detects drift and retains c
     assert.equal(result.output.trim(),'VERIFIED_PRIVATE_DEVICE_MODEL_LIFECYCLE');
   });
 
+test('容量預檢與模型庫回報相同啟動錯誤，保留設備上的既有模型',async()=>{
+  const model={name:'fixture:tiny',digest:'e'.repeat(64),size:4096,installable:true};
+  const device={id:'worker',status:'ONLINE',sampledAt:Date.now(),metrics:{availableKiB:8000000},
+    models:[{...model,name:'private/'+model.name}]};
+  const backend={devices:async()=>[device],modelDisk(){throw Error('SHARED_DISK_IS_NOT_THE_PRIVATE_TARGET');}};
+  for(const reason of ['LOCKED','PATH_OVERLAP','MISSING','PERMISSIONS','VALIDATION_FAILED']){
+    const api=createPersonalApi({libraryConfigured:true,libraryIssue:reason,backend,catalog:{resolve:async()=>model},store:{}});
+    const invoke=(path,method)=>api.handle({req:{method},path,requireScope(){},requireMethod(){},requireNoBody(){},recheck(){},
+      readBody:async()=>({device:device.id,model:model.name}),json:(status,data)=>{assert.equal(status,200);return data;}});
+    const state=await invoke('/acm/v2/model-library','GET');
+    const plan=await invoke('/acm/v2/model-catalog/preflight','POST');
+    assert.equal(state.reason,reason);
+    assert.equal(plan.writeStatus,'PRIVATE_LIBRARY_UNAVAILABLE');
+    assert.equal(plan.libraryIssue,state.reason);
+    assert.equal(plan.privateInstalled,true);
+    assert.equal(plan.diskKiB,null);
+    assert.equal(plan.requiredDiskKiB,null);
+    assert.equal(plan.availableKiB,device.metrics.availableKiB);
+  }
+});
+
 test('only an owner can assign verified models to a provisioned device',async t=>{
   const sha='e'.repeat(64), model={name:'fixture:tiny',digest:sha,size:25,state:'READY'};
   const pending=Promise.withResolvers(),calls=[];
