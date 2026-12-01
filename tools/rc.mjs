@@ -209,7 +209,7 @@ async function readBackup(input) {
 async function restore(input, output, {linuxPersonal=false,retireFrom}={}) {
   const target = newDestination(localTarget(input), output);
   const source=await readBackup(input);
-  if(retireFrom){
+  if(retireFrom!==undefined){
     newDestination(localTarget(retireFrom),target);
     const latest=await readBackup(retireFrom);
     return restoreFrom(source,target,source.config.value,latest.tokens.value);

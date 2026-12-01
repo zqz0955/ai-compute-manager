@@ -64,6 +64,8 @@ test('回滾保留兩代退休身分，停用備份內所有憑證並保留最�
   command('token','issue',path,'later-active','manage:read');
   command('backup',path,after);
   await recordDirectories(fixture,after,join(after,'data'));
+  assert.notEqual(invoke('restore',before,restored,'--retire-from','').status,0);
+  assert.equal(existsSync(restored),false);
   const result=command('restore',before,restored,'--retire-from',after);
   await recordDirectories(fixture,restored,join(restored,'data'));
   assert.equal(result.activeTokens,0);
