@@ -26,3 +26,11 @@ export function modelAvailability(node,model,sample){
     minimumKiB:capacityEstimates[0]?.requiredKiB??null};
   return {...prefixed,maxContext,maxOutput:node.maxOutput,eligible:true,reason:null,capacityEstimates};
 }
+
+export function gpuAvailability(model,sample,accessVerified){
+  const available=accessVerified&&model.eligible&&sample?.availableKiB>=8*1024*1024;
+  // GPU 的實測上限也受當下模型、記憶體與站點設定約束。
+  return {available,maxContext:available?Math.min(model.maxContext,4096):null,
+    maxOutput:available?Math.min(model.maxOutput,512):null,
+    reason:available?null:accessVerified?'CAPACITY_UNAVAILABLE':'GPU_ASSET_HOLD'};
+}

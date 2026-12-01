@@ -9,6 +9,7 @@ import {createCatalog} from '../src/model-catalog.mjs';
 import {prepareModelLibraryDirectory,openModelLibrary,installLibraryModel} from '../src/model-library.mjs';
 import {configType,layerType,manifestType} from '../src/catalog-metadata.mjs';
 import {placePersonal} from '../src/personal-placement.mjs';
+import {gpuAvailability,modelAvailability} from '../src/personal-limits.mjs';
 
 const name='fixture:tiny';
 const config=Buffer.from('{"model_format":"gguf"}');
@@ -45,6 +46,27 @@ test('auto GPU keeps its own budget and explicit larger requests use qualified C
   const busy=placePersonal({...preferences,active:[{device:'other',processor:'cpu'}]});
   assert.equal(busy.processor,'cpu');
   assert.throws(()=>placePersonal({...preferences,processor:'gpu',maxTokens:1800}),{code:'CAPACITY_UNAVAILABLE'});
+});
+
+test('GPU inventory and placement respect the current device and model limits',()=>{
+  const sample={availableKiB:10*1024**2};
+  const node={id:'nx',memoryKiB:8*1024**2,maxContext:8192,maxOutput:128,models:{[name]:identity}};
+  const row=modelAvailability(node,{name,digest:identity,size:1024**3,modelContext:2048,capabilities:['completion']},sample);
+  row.gpu=gpuAvailability(row,sample,true);
+  assert.deepEqual(row.gpu,{available:true,maxContext:2048,maxOutput:128,reason:null});
+  const request={device:'nx',model:name,processor:'auto',inputTokens:100,active:[],limit:2,history:[],
+    devices:[{id:'nx',status:'ONLINE',models:[row]}]};
+  const selected=placePersonal(request);
+  assert.deepEqual([selected.processor,selected.context,selected.maxTokens],['gpu',2048,128]);
+  for(const oversized of [{context:4096},{maxTokens:129}]){
+    assert.throws(()=>placePersonal({...request,processor:'gpu',...oversized}),{code:'CAPACITY_UNAVAILABLE'});
+  }
+  assert.equal(gpuAvailability(row,sample,false).reason,'GPU_ASSET_HOLD');
+  assert.deepEqual(gpuAvailability(row,{availableKiB:8*1024**2-1},true),
+    {available:false,maxContext:null,maxOutput:null,reason:'CAPACITY_UNAVAILABLE'});
+  assert.equal(gpuAvailability(row,null,true).available,false);
+  const roomy={...row,maxContext:16384,maxOutput:2048};
+  assert.deepEqual(gpuAvailability(roomy,sample,true),{available:true,maxContext:4096,maxOutput:512,reason:null});
 });
 
 async function wait(library,state){

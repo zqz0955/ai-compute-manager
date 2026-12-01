@@ -10,7 +10,7 @@ import {fail} from './api-error.mjs';
 import {generationFrames,jsonStream} from './personal-ollama-stream.mjs';
 import {hasKeys} from './inference-http.mjs';
 import {createPersonalReservations} from './personal-reservations.mjs';
-import {contexts,maximumOutput,memoryFloorKiB,modelAvailability,personalModelId} from './personal-limits.mjs';
+import {contexts,maximumOutput,memoryFloorKiB,modelAvailability,gpuAvailability,personalModelId} from './personal-limits.mjs';
 
 const sha=/^[0-9a-f]{64}$/;
 const stateFiles=['workbench-v04.sqlite','workbench-v04.sqlite-wal','nodes-v0.2.json'];
@@ -302,9 +302,7 @@ export function openSshBackend(sitePath){
         if(models.status!=='fulfilled') return {...result,eligible:false,reason:'OLLAMA_OFFLINE',gpu:null};
         if(observeOnly||authority.status==='rejected') return {...result,eligible:false,reason:'LINUX_PERSONAL_CUTOVER_REQUIRED'};
         if(!node.gpu||model.name!==nxGpuModel) return result;
-        const available=gpuAccess.status==='fulfilled'&&result.eligible&&sample.value.availableKiB>=8*1024*1024;
-        return {...result,gpu:{available,maxContext:4096,maxOutput:512,
-          reason:available?null:gpuAccess.status==='rejected'?'GPU_ASSET_HOLD':'CAPACITY_UNAVAILABLE'}};
+        return {...result,gpu:gpuAvailability(result,sample.value,gpuAccess.status==='fulfilled')};
       }).concat((library.value?.models??[]).map(model=>{
         const result=modelAvailability({...node,models:{[model.name]:model.digest}},model,sample.value);
         return authority.status==='rejected'?{...result,eligible:false,reason:'LINUX_PERSONAL_CUTOVER_REQUIRED'}:result;
@@ -457,9 +455,7 @@ export function openSshBackend(sitePath){
       await run(node,dispatch,{input:JSON.stringify({model:engineModel,messages,stream:true,truncate:false,shift:false,
         ...(fresh.capabilities.includes('thinking')?{think:false}:{}),keep_alive:0,
         options:{num_gpu:gpu?99:0,num_ctx:context,num_predict:maxTokens,temperature,top_p:topP}}),timeout:gpu?155000:275000,parser});
-      const terminal=frames.result();
-      if(gpu&&(!terminal.acm_gpu?.engineGroupExited||terminal.acm_gpu.offloadedLayers<1||terminal.acm_gpu.maxSizeVram<1))
-        throw fail('UPSTREAM_RESOURCE_UNKNOWN');
+      const terminal=frames.result(gpu?context:undefined);
       await managedGate(node);
       clean=true;
       const prompt=safeInt(terminal.prompt_eval_count),completion=safeInt(terminal.eval_count);

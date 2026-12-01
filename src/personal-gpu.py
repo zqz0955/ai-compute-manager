@@ -175,6 +175,43 @@ def copy_assets(root, stream=None):
         os.fsync(file.fileno())
 
 
+# 驅動查詢使用獨立子程序，退出後才允許推論引擎取得 GPU。
+CUDA_DRIVER_QUERY = """
+import ctypes
+import json
+import sys
+
+stage, status = "load", None
+count = ctypes.c_int()
+try:
+    driver = ctypes.CDLL("libcuda.so.1")
+    initialize, enumerate_devices = driver.cuInit, driver.cuDeviceGetCount
+except (OSError, AttributeError):
+    pass
+else:
+    stage, status = "init", initialize(0)
+    if status == 0:
+        stage, status = "enumerate", enumerate_devices(ctypes.byref(count))
+
+devices = count.value if stage == "enumerate" and status == 0 else None
+print("ACM_CUDA_DRIVER=" + json.dumps({"stage": stage, "status": status, "count": devices}), flush=True)
+sys.exit(0 if devices is not None and devices > 0 else 48)
+"""
+
+
+def probe_cuda_driver(root):
+    try:
+        status = subprocess.run([sys.executable, "-I", "-B", "-c", CUDA_DRIVER_QUERY],
+                                stdin=subprocess.DEVNULL, stdout=sys.stderr, stderr=subprocess.DEVNULL,
+                                timeout=12, env={"PATH": "/usr/bin:/bin", "HOME": str(root)}).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        status = None
+    if status in (0, 48):
+        return status
+    print("ACM_CUDA_DRIVER_PROBE_INCOMPLETE", file=sys.stderr, flush=True)
+    return 46
+
+
 def qualified_resident():
     info = RESIDENT_PROOF.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or
@@ -264,6 +301,16 @@ def main():
         options.get("num_ctx") not in (2048, 4096) or not 1 <= options.get("num_predict", 0) <= 512
     ):
         return 49
+    if resident and action == "trial":
+        status = probe_cuda_driver(root)
+        after_probe = mem()[0]
+        # 驅動查詢必須正常結束並回收記憶體，才可放行或結束此次試跑。
+        if status == 46 or after_probe < max(STOP_AVAILABLE, available - 1024 * 1024):
+            return 46
+        if status:
+            return status
+        if after_probe < MIN_AVAILABLE:
+            return 47
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]

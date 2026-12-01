@@ -4,7 +4,77 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {generationFrames} from '../src/personal-ollama-stream.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
+
+test('a GPU result requires offload and cleanup evidence for this request',()=>{
+  const receipt={engineGroupExited:true,emptyBeforeStop:true,context:4096,
+    offloadedLayers:25,totalLayers:25,maxSizeVram:1626865662,samples:87};
+  function result(stats,context){
+    const frames=generationFrames('fixture',{onChunk(){}});
+    frames.accept({model:'fixture',done:true,acm_gpu:stats});
+    return frames.result(context);
+  }
+  assert.deepEqual(result(receipt,4096).acm_gpu,receipt);
+  assert.equal(result(undefined,undefined).done,true);
+  const invalid=[{engineGroupExited:true},undefined,{...receipt,engineGroupExited:'true'},
+    {...receipt,emptyBeforeStop:false},{...receipt,offloadedLayers:0},{...receipt,offloadedLayers:26},
+    {...receipt,totalLayers:null},{...receipt,maxSizeVram:'1000'},{...receipt,maxSizeVram:0},
+    {...receipt,samples:0},{...receipt,context:2048}];
+  for(const stats of invalid){
+    assert.throws(()=>result(stats,4096),{code:'UPSTREAM_RESOURCE_UNKNOWN'});
+  }
+});
+
+test('NX trial probes the driver without a model and separates refusal from uncertain exit',
+  {skip:process.platform==='win32'&&!process.env.ACM_TEST_PYTHON},()=>{
+    const python=process.env.ACM_TEST_PYTHON??'python3';
+    const worker=fileURLToPath(new URL('../src/personal-gpu.py',import.meta.url));
+    const check=String.raw`import contextlib, ctypes, io, json, subprocess, sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+ns={"__name__":"fixture"}
+exec(Path(sys.argv[1]).read_text(encoding="utf-8"),ns)
+for init, count_status, count, expected in [(999,0,1,48),(0,100,0,48),(0,0,0,48),(0,0,1,0),(None,0,0,48)]:
+    lib=Mock()
+    lib.cuInit.return_value=init
+    def enumerate_devices(pointer):
+        ctypes.cast(pointer,ctypes.POINTER(ctypes.c_int))[0]=count
+        return count_status
+    lib.cuDeviceGetCount.side_effect=enumerate_devices
+    output=io.StringIO()
+    with patch("ctypes.CDLL",return_value=lib,side_effect=OSError("private detail") if init is None else None),contextlib.redirect_stdout(output):
+        try: exec(ns["CUDA_DRIVER_QUERY"],{"__name__":"__main__"})
+        except SystemExit as end: assert end.code==expected
+        else: raise AssertionError("missing probe exit")
+    record=json.loads(output.getvalue().removeprefix("ACM_CUDA_DRIVER="))
+    phase="load" if init is None else "init" if init else "enumerate"
+    status=init if phase!="enumerate" else count_status
+    assert record=={"stage":phase,"status":status,"count":count if phase=="enumerate" and status==0 else None}
+    if phase!="enumerate": lib.cuDeviceGetCount.assert_not_called()
+for status in (0,48,-9,1):
+    with patch("subprocess.run",return_value=Mock(returncode=status)) as run:
+        assert ns["probe_cuda_driver"](Path("/private"))==(status if status in (0,48) else 46)
+        args,kwargs=run.call_args
+        assert args[0][-1]==ns["CUDA_DRIVER_QUERY"] and kwargs["stdin"]==subprocess.DEVNULL
+        assert set(kwargs["env"])=={"HOME","PATH"} and kwargs["timeout"]<=15
+with patch("subprocess.run",side_effect=subprocess.TimeoutExpired("probe",12)):
+    assert ns["probe_cuda_driver"](Path("/private"))==46
+# 走實際 trial 入口：辨識失敗不開 socket，資源不明必須保留 HOLD。
+request={"model":ns["MODEL"],"keep_alive":0,"stream":True,"options":{"num_ctx":4096,"num_predict":24}}
+ns["sha"]=lambda path: ns["ENGINE_SHA"] if path==ns["ENGINE"] else ns["CUDA_SHA"]
+ns["assets"]=Mock(return_value=Path("/unused"))
+ns["temperature"]=lambda:45000
+baseline=10*1024**2
+for status,after,expected in [(48,baseline,48),(46,baseline,46),(48,baseline-2*1024**2,46),(0,baseline-2*1024**2,46)]:
+    ns["probe_cuda_driver"]=Mock(return_value=status)
+    ns["mem"]=Mock(side_effect=[(baseline,0),(after,0)])
+    with patch.object(sys,"argv",["worker","trial","resident"]),patch.object(sys,"stdin",Mock(buffer=io.BytesIO(json.dumps(request).encode()))),patch("socket.socket") as listener:
+        assert ns["main"]()==expected
+        listener.assert_not_called()
+`;
+    execFileSync(python,['-I','-B','-c',check,worker],{encoding:'utf8',timeout:10000});
+  });
 
 const fixture=String.raw`import json
 import stat

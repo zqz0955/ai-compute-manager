@@ -1,3 +1,5 @@
+import {fail} from './api-error.mjs';
+
 export const transportError = (code, message) => Object.assign(new Error(message), { code });
 const invalid = () => transportError('OLLAMA_RESPONSE', 'Ollama 串流格式錯誤');
 
@@ -84,8 +86,17 @@ export function generationFrames(model, { onChunk, onActivity, onUpstreamEnd }) 
       if (terminal) onUpstreamEnd?.();
       return frame.done;
     },
-    result() {
+    result(gpuContext) {
       if (!terminal) throw transportError('OLLAMA_INCOMPLETE', 'Ollama 串流缺少完成旗標');
+      if (gpuContext !== undefined) {
+        const stats = terminal.acm_gpu;
+        // 缺欄位或字串數字不能當成實機證據，維持呼叫端的清場保留。
+        if (stats?.engineGroupExited !== true || stats.emptyBeforeStop !== true || stats.context !== gpuContext ||
+            ![stats.samples, stats.offloadedLayers, stats.totalLayers, stats.maxSizeVram]
+              .every(value => Number.isSafeInteger(value) && value > 0) || stats.offloadedLayers > stats.totalLayers) {
+          throw fail('UPSTREAM_RESOURCE_UNKNOWN');
+        }
+      }
       return { ...terminal, response: answer.join(''), thinking: thinking.join('') };
     },
   };

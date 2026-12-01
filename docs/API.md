@@ -18,6 +18,10 @@ SDK 的 Base URL 應設定為 `http://127.0.0.1:8793/v1`。SDK 會附加 `/chat/
 
 `GET /v1/models` 的 `acm_limits` 提供傳輸位元組、訊息原文字節及訊息數限制，以及保守 Context 估算參數。個別模型的 `acm_context` 與 `acm_max_output` 描述目前合格的資源預算。客戶端可用兩者在送出前判定整份資料是否可容納，實際派送仍重新核對設備。請保留原始訊息，依預算明確回報不足。
 
+當模型回傳 `acm_gpu` 時，請先檢查 `available`。可用時，`maxContext` 與 `maxOutput` 同時反映該設備的站點設定、模型容量與個人 GPU 實測上限。不可用時這兩欄為 `null`，原因在 `reason`。GPU 工作須具備本次 Context 的 offload、駐留用量及卸載退出紀錄，控制器才會回報成功。
+
+When a model includes `acm_gpu`, check `available` before using its budgets. The reported limits combine site settings, model capacity and the device's qualified GPU limits. An unavailable GPU reports null budgets and a reason. GPU completion requires evidence of offloaded layers, GPU residency, the requested context, model unload and engine exit.
+
 ## 個人 Chat Completions 請求預算
 
 個人 `POST /v1/chat/completions` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB。個人 CPU 路徑的設定上限為 32,768 Context 與 4,096 輸出。實際額度依設備設定、模型 metadata、目前可用記憶體及訊息長度決定。工作區每則訊息上限為 32 KiB。
