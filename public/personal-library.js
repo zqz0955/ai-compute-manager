@@ -17,7 +17,12 @@ export function createModelLibrary({el,node,get,post,gib}){
       state=result;controls();
       status.textContent=result.enabled?'模型庫已配置 '+gib(result.allocatedBytes)+'／'+gib(result.limits.maxTotalBytes)+
         ' · 磁碟可用 '+gib(result.availableBytes)+' · 單檔上限 '+gib(result.limits.maxModelBytes)+'。':
-        result.configured?'已設定模型庫，請在本機檢查路徑或維護鎖。':'模型庫尚未啟用。管理員可用維護工具建立私有目錄。';
+        result.configured?({
+          LOCKED:'模型庫有維護鎖。請先核對使用中的程序及維護狀態。',
+          PATH_OVERLAP:'模型庫與安裝目錄重疊，請選擇獨立的私人目錄。',
+          MISSING:'找不到模型庫目錄或登錄檔，請核對本機設定與備份。',
+          PERMISSIONS:'模型庫目錄的存取權限未通過核對。'
+        }[result.reason]??'模型庫驗證失敗，請核對本機目錄與登錄檔。'):'模型庫尚未啟用。管理員可用維護工具建立私有目錄。';
       const focused=document.activeElement?.dataset.operation;
       jobs.replaceChildren(...result.jobs.map(row=>{
         const item=node('li'),running=row.state==='DOWNLOADING';

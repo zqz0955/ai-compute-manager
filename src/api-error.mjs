@@ -2,7 +2,7 @@ const errors = {
   BAD_REQUEST:[400,'請求格式不符'], CONTEXT_LIMIT:[400,'請求超出模型 Context 上限'],
   UNAUTHENTICATED:[401,'需要有效的 API Token'], SCOPE_REQUIRED:[403,'Token 權限不足'],
   ORIGIN_DENIED:[403,'只接受 IPv4 本機同源請求'], INFERENCE_DISABLED:[403,'推論尚未取得資格'],
-  CHAT_BASE_URL:[404,'Chat Completions 路徑重複。OpenAI SDK 的 Base URL 請填 http://127.0.0.1:8793/v1'],
+  CHAT_BASE_URL:[404,'Chat Completions 路徑重複。請從 API 中心複製以 /v1 結尾的 Base URL'],
   NOT_FOUND:[404,'查無接口或工作'], MODEL_UNAVAILABLE:[404,'查無已啟用的模型'],
   METHOD_NOT_ALLOWED:[405,'此接口不接受指定方法'], CONTENT_TYPE:[415,'需要 UTF-8 JSON'],
   BODY_LIMIT:[413,'請求內容超出上限'],
@@ -26,6 +26,9 @@ const errors = {
   PERSONAL_RELAY_CLEANUP:[503,'SSH 私人轉送的暫存目錄待核對'],
   PERSONAL_SITE_UNAVAILABLE:[503,'個人設備設定未通過核對'],
   LINUX_PERSONAL_CUTOVER_REQUIRED:[503,'Linux 控制器可監控設備，個人推論須完成原站點交接核對'],
+  DISPATCH_AUTHORITY_REQUIRED:[503,'此站點只能監控，請核對設備端派送身分與已授權世代'],
+  SITE_FILE_MISSING:[503,'找不到已設定的站點、SSH 信任檔或身分檔'],
+  SITE_FILE_PERMISSIONS:[503,'請核對站點目錄與 SSH 檔案的私有存取權限'],
   PERSONAL_PENDING_HOLD:[409,'上次個人工作終態待核對'],
   PERSONAL_INTERRUPTED:[503,'個人工作中途結束，需核對設備'],
   PERSONAL_STORAGE_INVALID:[503,'個人工作資料未通過核對'],
@@ -66,6 +69,10 @@ const errors = {
 const detailNumbers=['limitBytes','receivedBytes','maxMessages','contextTokens','maxContextTokens','estimatedInputTokens',
   'requestedOutputTokens','maxOutputTokens','availableInputTokens'];
 const detailReasons=['content_length','received_bytes','transfer_encoding','message_size','message_count','utf8_context_estimate','device_budget'];
+
+export function realInferenceDisabled() {
+  return Object.assign(new Error('此模式鎖定真實 CPU 與 GPU 推論。'), { code: 'INFERENCE_DISABLED', status: 403 });
+}
 
 export function fail(code,details) {
   const known=Object.hasOwn(errors,code)?code:'INTERNAL';

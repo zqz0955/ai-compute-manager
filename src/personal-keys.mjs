@@ -10,15 +10,17 @@ const ttl=value=>Number.isSafeInteger(value)&&value>=1&&value<=720;
 const validPermissions=values=>Array.isArray(values)&&values.length>0&&values.length<=apiKeyPermissions.length&&
   values.every(value=>apiKeyPermissions.includes(value))&&new Set(values).size===values.length;
 
-export function createPersonalKeys({read,save,now=Date.now}){
+export function createPersonalKeys({read,save,now=Date.now},store){
   const profile=(id,registry=read())=>registry.apiKeys?.find(row=>row.id===id);
   const defaults=id=>({id,name:id.slice(0,80),suffix:null,permissions:[...apiKeyPermissions],createdAt:null,rotatedAt:null,
     lastUsedAt:null,requests:0,completed:0,failed:0,promptTokens:0,completionTokens:0});
-  function project(key,credential){
+  function project(key,credential,usage){
+    // 舊登錄的用量只當作基數。輪替與重啟不會把 SQLite 增量重複加回去。
     return {id:key.id,name:key.name,masked:key.suffix?'••••'+key.suffix:'••••',
       permissions:key.permissions,createdAt:key.createdAt,rotatedAt:key.rotatedAt,
-      expiresAt:credential?.expiresAt??null,lastUsedAt:key.lastUsedAt,requests:key.requests,
-      completed:key.completed,failed:key.failed,promptTokens:key.promptTokens,completionTokens:key.completionTokens,
+      expiresAt:credential?.expiresAt??null,lastUsedAt:Math.max(key.lastUsedAt??0,usage?.lastUsedAt??0)||null,
+      requests:key.requests+(usage?.requests??0),completed:key.completed+(usage?.completed??0),failed:key.failed+(usage?.failed??0),
+      promptTokens:key.promptTokens+(usage?.promptTokens??0),completionTokens:key.completionTokens+(usage?.completionTokens??0),
       status:!credential?'revoked':credential.expiresAt<=now()?'expired':'active'};
   }
   function update(registry,key,patch={}){
@@ -40,8 +42,12 @@ export function createPersonalKeys({read,save,now=Date.now}){
     const registry=read();
     const credentials=new Map(registry.tokens.filter(isPersonalApiToken).map(row=>[row.id,row]));
     const metadata=new Map((registry.apiKeys??[]).map(row=>[row.id,row]));
-    return [...new Set([...credentials.keys(),...metadata.keys()])]
-      .map(id=>project(metadata.get(id)??defaults(id),credentials.get(id)))
+    const usage=store.keyUsage();
+    // 舊 CLI Key 可能只留下撤銷紀錄。統計不能建立或重新啟用憑證。
+    const remaining=256-metadata.size;
+    const retired=remaining?(registry.revokedIds??[]).filter(id=>usage.has(id)&&!metadata.has(id)).slice(-remaining):[];
+    return [...new Set([...credentials.keys(),...metadata.keys(),...retired])]
+      .map(id=>project(metadata.get(id)??defaults(id),credentials.get(id),usage.get(id)))
       .sort((a,b)=>(b.createdAt??0)-(a.createdAt??0)||a.name.localeCompare(b.name));
   }
   function issue(body,id){
@@ -62,7 +68,7 @@ export function createPersonalKeys({read,save,now=Date.now}){
       ...(id?{rotatedAt:time}:{name:body.name.trim(),permissions:body.permissions,createdAt:time})};
     const credential={id:keyId,sha256:digest(secret),scopes:['personal:run'],expiresAt:time+body.ttlHours*3_600_000};
     update(registry,key,{tokens:[...registry.tokens.filter(row=>row.id!==keyId),credential]});
-    return {...project(key,credential),secret};
+    return {...project(key,credential,id?store.keyUsage().get(id):undefined),secret};
   }
   function revoke(id){
     const registry=read();
@@ -77,19 +83,8 @@ export function createPersonalKeys({read,save,now=Date.now}){
   function permissions(token){
     return isApi(token)?profile(token.id)?.permissions??apiKeyPermissions:apiKeyPermissions;
   }
-  function record(token,result){
-    if(!isApi(token)) return;
-    const registry=read();
-    const existing=profile(token.id,registry);
-    if(!existing&&!registry.tokens.some(row=>row.id===token.id)) return;
-    const row=existing??defaults(token.id);
-    if(result===undefined){
-      update(registry,{...row,lastUsedAt:now(),requests:row.requests+1});
-    }else{
-      const {ok,usage}=result;
-      update(registry,{...row,completed:row.completed+Number(ok),failed:row.failed+Number(!ok),
-        promptTokens:row.promptTokens+(usage?.prompt_tokens??0),completionTokens:row.completionTokens+(usage?.completion_tokens??0)});
-    }
+  function record(token){
+    if(isApi(token)) store.recordKeyUse(token.id,now());
   }
   return {isApi,permissions,record,owns:path=>path===collection||item.test(path),
     async handle({req,res,path,token,get,post,requireScope,requireMethod,requireNoBody,json}){

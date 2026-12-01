@@ -26,8 +26,8 @@ def request(route, model=None):
         conn.close()
 
 
-def tags():
-    rows = request('tags')['models']
+def models(route='tags'):
+    rows = request(route)['models']
     if not isinstance(rows, list) or len(rows) > 128 or any(not isinstance(row, dict) for row in rows):
         raise ValueError('invalid model list')
     return rows
@@ -72,7 +72,7 @@ def metadata(rows, pins):
             continue
     if inspected:
         # /api/show 沒有保證回傳摘要，前後以 /api/tags 核對同一份本機模型。
-        latest = tags()
+        latest = models()
         for row, flags, context in inspected:
             matches = [current for current in latest if current.get('name') == row.get('name')]
             if len(matches) == 1 and local_model(matches[0]) and identity(row) == identity(matches[0]):
@@ -81,14 +81,39 @@ def metadata(rows, pins):
                 row['capabilities'] = flags
 
 
-rows = tags()
+def model_list(pins):
+    rows = models()
+    metadata(rows, pins)
+    # 只回傳工作區實際使用的欄位，兩份清單共用 SSH 的輸出上限。
+    result = []
+    for row in rows:
+        item = {key: row[key] for key in ('name', 'digest', 'size') if key in row}
+        details = row.get('details')
+        if isinstance(details, dict):
+            item['details'] = {k: details[k] for k in ('family', 'parameter_size', 'quantization_level', 'context_length') if k in details}
+        item['capabilities'] = capabilities(row)
+        result.append(item)
+    return {'models': result}
+
+
+def resident_list():
+    return {'models': [{k: row[k] for k in ('name', 'digest') if k in row} for row in models('ps')]}
+
+
 pins = json.loads(sys.argv[2])
-metadata(rows, pins)
-if len(sys.argv) == 3:
-    # 呼叫端只需要目錄欄位，盡量避免在 SSH 回傳上游的其他資料。
-    fields = ('name', 'digest', 'size', 'details', 'capabilities')
-    print(json.dumps({'models': [{key: row[key] for key in fields if key in row} for row in rows]}))
+if sys.argv[3:] == ['inventory']:
+    result = {}
+    for name, read in [('tags', lambda: model_list(pins)), ('ps', resident_list)]:
+        try:
+            result[name] = read()
+        except (KeyError, TypeError, ValueError, OSError, http.client.HTTPException):
+            result[name] = None
+    print(json.dumps(result))
+elif len(sys.argv) == 3:
+    print(json.dumps(model_list(pins)))
 else:
+    rows = models()
+    metadata(rows, pins)
     name, size, context = sys.argv[3:]
     matches = [row for row in rows if row.get('name') == name]
     if len(matches) == 1:

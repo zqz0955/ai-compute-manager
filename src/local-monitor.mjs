@@ -31,7 +31,8 @@ export function createLocalMonitor(dataDir,{linux=false,readCpus=cpus,readMemory
     }
     last=sample;
     const [total,free]=readMemory();
-    const validMemory=Number.isSafeInteger(total)&&Number.isSafeInteger(free)&&total>=free&&free>=0;
+    const knownTotal=Number.isSafeInteger(total)&&total>0;
+    const validMemory=knownTotal&&Number.isSafeInteger(free)&&total>=free&&free>=0;
     let diskBytes=null,diskUsedBytes=null;
     try {
       const disk=readDisk(dataDir);
@@ -44,7 +45,7 @@ export function createLocalMonitor(dataDir,{linux=false,readCpus=cpus,readMemory
     return {id:linux?'controller-local':'windows-local',name:linux?'Linux 控制器':'Windows 本機',
       platform:linux?'linux-'+process.arch:'windows',status:'ONLINE',availability:'UNVERIFIED',
       source:linux?'LINUX_LOCAL':'WINDOWS_LOCAL',identityVerified:true,aliases:[],cpuCores:sample?.cores??null,gpuBytes:null,
-      gpu:{state:'UNKNOWN'},ramBytes:validMemory?total:null,diskBytes,swapBytes:null,
+      gpu:{state:'UNKNOWN'},ramBytes:knownTotal?total:null,diskBytes,swapBytes:null,
       metrics:{sampledAt:now(),cpuPercent,gpuPercent:null,gpuUsedBytes:null,temperatureC:null,swapUsedBytes:null,
         ramUsedBytes:validMemory?total-free:null,diskUsedBytes},models:null,resident:null};
   };

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {checkOpenAiClient} from '../tools/fixtures/openai-client.mjs';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test} from 'node:test';
-import {fileURLToPath} from 'node:url';
 import {openController} from '../src/controller.mjs';
 import {createHttpApp} from '../src/http-app.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
@@ -236,16 +235,7 @@ test('工作擁有者可取消進行中的 SSE，取消回應不加入成功完�
 
 test('使用既有官方 Python OpenAI SDK 實際呼叫本機端點', {skip:process.env.ACM_RC2_SDK!=='1'},async t=>{
   const f=await fixture(t,'simulation',{simulation:{delayMs:100}});
-  const client=spawn('python',['-I','-B',fileURLToPath(new URL('./openai-client-check.py',import.meta.url))],{
-    windowsHide:true,stdio:['pipe','pipe','pipe'],signal:AbortSignal.timeout(20000),
-  });
-  const stdout=[],stderr=[];
-  client.stdout.on('data',chunk=>stdout.push(chunk));
-  client.stderr.on('data',chunk=>stderr.push(chunk));
-  const completion=new Promise((resolve,reject)=>{client.once('error',reject);client.once('close',resolve);});
-  client.stdin.end(JSON.stringify({base:f.base,reader:f.reader.secret,runner:f.runner.secret}));
-  assert.equal(await completion,0,Buffer.concat(stderr).toString());
-  const receipt=JSON.parse(Buffer.concat(stdout).toString());
+  const receipt=await checkOpenAiClient({base:f.base,reader:f.reader.secret,runner:f.runner.secret});
   assert.deepEqual(receipt.cases,['models','json','chat-sse','completion-sse','scope']);
   assert.equal(f.controller.snapshot().jobs.length,3);
   t.diagnostic(JSON.stringify(receipt));

@@ -261,6 +261,7 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   const duplicated=await wire([' '.repeat(231423)],{'content-length':231423},'/v1/chat/completions/chat/completions');
   assert.equal(duplicated.status,404);
   assert.equal(duplicated.body.error.code,'CHAT_BASE_URL');
+  assert.ok(!duplicated.body.error.message.includes('8793'));
   const wrongMethod=await wire([''],{'content-length':231423},'/v1/chat/completions','PUT');
   assert.equal(wrongMethod.status,405);
   const fixed=await wire([padded],{'content-length':Buffer.byteLength(padded),expect:'100-continue'});
@@ -351,9 +352,10 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
 test('Ollama 標準 tags 以 show 補齊能力，派送拒絕名稱或內容變更',
   {skip:process.platform==='win32'&&!process.env.ACM_TEST_PYTHON},async t=>{
   const name='org/sample:2b',digest='b'.repeat(64),size=100;
-  let tagReads=0,showReads=0,change=false,remote=false;
+  let tagReads=0,showReads=0,change=false,remote=false,psOnly=false;
   const server=createServer(async(req,res)=>{
     if(req.url==='/api/tags'){
+      if(psOnly){res.writeHead(503);res.end();return;}
       tagReads++;
       res.end(JSON.stringify({models:[{name,digest:change&&tagReads===2?'c'.repeat(64):digest,size,details:{family:'llama'}}]}));
     }else if(req.url==='/api/show'&&req.method==='POST'){
@@ -362,6 +364,8 @@ test('Ollama 標準 tags 以 show 補齊能力，派送拒絕名稱或內容變�
       assert.deepEqual(JSON.parse(Buffer.concat(chunks)),{model:name});showReads++;
       res.end(JSON.stringify({capabilities:['completion'],model_info:{'general.architecture':'llama','llama.context_length':4096},
         ...(remote?{remote_host:'https://cloud.example.test'}:{})}));
+    }else if(req.url==='/api/ps'&&psOnly){
+      res.end(JSON.stringify({models:[{name,digest,details:{private:'unused'}}]}));
     }else{res.writeHead(404);res.end();}
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -376,6 +380,11 @@ test('Ollama 標準 tags 以 show 補齊能力，派送拒絕名稱或內容變�
   assert.equal(observed.code,0);
   assert.equal(JSON.parse(observed.stdout).models[0].details.context_length,4096);
   assert.equal(showReads,1);
+  const combined=await worker({[name]:digest},'inventory');
+  assert.deepEqual(JSON.parse(combined.stdout),{tags:JSON.parse(observed.stdout),ps:null});
+  psOnly=true;
+  assert.deepEqual(JSON.parse((await worker({[name]:digest},'inventory')).stdout),{tags:null,ps:{models:[{name,digest}]}});
+  psOnly=false;
   assert.equal((await worker({})).code,0);
   assert.equal(showReads,0);
   assert.equal((await worker({[name]:digest},name,String(size),'4096')).code,0);
@@ -385,7 +394,7 @@ test('Ollama 標準 tags 以 show 補齊能力，派送拒絕名稱或內容變�
   assert.equal((await worker({[name]:digest},name,String(size),'4096')).code,1);
 });
 
-test('個人資料庫 v2 恢復舊對話並在 v3 保留雙軌配對',async t=>{
+test('個人資料庫 v2 升級保留舊對話、雙軌配對與用量表',async t=>{
   const fixture=await createWorkspaceFixture('jcm-paired-migration-',['personal.sqlite','personal.sqlite-journal']);
   t.after(()=>fixture.clean());
   const path=join(fixture.root,'personal.sqlite');
@@ -395,12 +404,12 @@ test('個人資料庫 v2 恢復舊對話並在 v3 保留雙軌配對',async t=>{
   sample.finish(run.id,'SUCCEEDED','原答案',null,null);
   sample.close();
   const legacy=new DatabaseSync(path);
-  try{legacy.exec('DROP TABLE comparisons; PRAGMA user_version=2;');}finally{legacy.close();}
+  try{legacy.exec('DROP TABLE key_usage; DROP TABLE comparisons; PRAGMA user_version=2;');}finally{legacy.close();}
   assert.equal(inspectPersonalDatabase(path).version,2);
   const migrated=openPersonalStore(fixture.root);
   const pair=migrated.createComparison('雙軌紀錄');
   migrated.close();
-  assert.equal(inspectPersonalDatabase(path).version,3);
+  assert.equal(inspectPersonalDatabase(path).version,4);
   const reopened=openPersonalStore(fixture.root);
   try{
     assert.equal(reopened.thread(old.id).turns[0].output,'原答案');

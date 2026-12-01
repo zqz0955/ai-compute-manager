@@ -30,7 +30,7 @@ const emptyBackend={
   generate:async()=>{throw fail('PERSONAL_SITE_UNAVAILABLE');}
 };
 
-export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,catalog=createCatalog(),library,libraryConfigured=false}){
+export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,catalog=createCatalog(),library,libraryConfigured=false,libraryIssue}){
   const active=new Map();
   const limit=backend.maxParallel??1;
   let stopping=false;
@@ -75,7 +75,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(path==='/acm/v2/model-library'){
       if(req.method==='GET'){
         get('personal:read');
-        const state=library?.list()??{enabled:false,configured:libraryConfigured,limits:modelLibraryLimits,jobs:[]};
+        const state=library?.list()??{enabled:false,configured:libraryConfigured,reason:libraryIssue??null,limits:modelLibraryLimits,jobs:[]};
         const nodes=await backend.devices();
         const devices=nodes.filter(node=>node.privateModels).map(node=>({
           id:node.id,label:node.label,status:node.status,availableKiB:node.metrics?.availableKiB??null,...node.privateModels,
@@ -145,7 +145,9 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     }
     if(path==='/acm/v2/devices'){
       get('personal:read');
-      return json(200,{devices:await (backend.resources?.()??backend.devices()),siteConfigured:backend.siteConfigured??(backend!==emptyBackend),
+      const devices=await (backend.resources?.()??backend.devices());
+      recheck();
+      return json(200,{devices,siteConfigured:backend.siteConfigured??(backend!==emptyBackend),
         browserStopAvailable:local&&!!requestStop,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
         hold:backend.hold?.()??null,
         controlled:{status:'HOLD',reason:'H3 / H4 / H5 / CLEANUP'},
@@ -368,9 +370,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(estimatedInputTokens+maxTokens>context) throw fail('CONTEXT_LIMIT',{reason:'utf8_context_estimate',
       estimatedInputTokens,contextTokens:context,requestedOutputTokens:maxTokens,availableInputTokens:context-maxTokens});
     if(res.destroyed) return;
-    keys?.record(token);
-
-    const job={...store.begin({thread,device,model,prompt:thread?body.content:null,parameters}),model:device+'/'+model,
+    const apiKey=keys?.isApi(token)?token.id:null;
+    const job={...store.begin({thread,device,model,prompt:thread?body.content:null,parameters,apiKey}),model:device+'/'+model,
       source:'PERSONAL_OLLAMA',processor};
     const activity={id:job.id,thread,device,model,processor,startedAt:job.createdAt,fragments:0,resource:null,cancelRequested:false};
     const controller=new AbortController();
@@ -386,37 +387,61 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       res.setHeader('X-ACM-Max-Tokens',String(maxTokens));
       const sse=stream?createCompletionStream(res,job,'chat',includeUsage,2*1024*1024):null;
       if(sse) setStream(sse);
-      let canSend=true, result;
+      let result,scheduled,pending='',highSurrogate='',previewBytes=2,overLimit=false;
+      function flush(){
+        if(scheduled) clearImmediate(scheduled);
+        scheduled=null;
+        const batch=pending;
+        pending='';
+        if(!batch||overLimit||res.destroyed||controller.signal.aborted) return;
+        try{recheck();sse.delta(batch);}
+        catch{res.destroy();}
+      }
+      function preview(fragment){
+        activity.fragments++;
+        if(!sse||overLimit||res.destroyed||controller.signal.aborted) return;
+        // JSON 會跳脫控制字元。跨片段的代理對要合併後才計算與儲存相同的位元組數。
+        const joined=highSurrogate+fragment;
+        const last=joined.charCodeAt(joined.length-1);
+        highSurrogate=last>=0xd800&&last<=0xdbff?joined.slice(-1):'';
+        const content=highSurrogate?joined.slice(0,-1):joined;
+        previewBytes+=Buffer.byteLength(JSON.stringify(content))-2;
+        if(previewBytes>maximumStoredOutput){overLimit=true;pending='';return;}
+        pending+=content;
+        // 首個片段立即可見；同一次讀取到的後續片段可共用一次送出前的鑑權。
+        if(activity.fragments===1||pending.length>=1024) flush();
+        else if(!scheduled) scheduled=setImmediate(flush);
+      }
       try {
         // 對話送出的暫定角色會帶回工作 ID，讓使用者在首個文字片段前也能停止。
         if(thread) sse?.start();
-        result=await backend.generate({device,model,messages,digest:row.digest,...parameters,signal:controller.signal},fragment=>{
-          activity.fragments++;
-          if(!sse||res.destroyed||!canSend||controller.signal.aborted) return;
-          try{recheck();sse.delta(fragment);}
-          catch{canSend=false;res.destroy();}
-        },resource=>{activity.resource=resource;});
+        result=await backend.generate({device,model,messages,digest:row.digest,...parameters,signal:controller.signal},
+          preview,resource=>{activity.resource=resource;});
       } catch(error){
         const fault=publicError(error);
-        store.finish(job.id,error?.held?'HOLD':'FAILED',null,null,fault.code);
-        keys?.record(token,{ok:false});
+        store.finish(job.id,error?.held?'HOLD':'FAILED',null,null,fault.code,apiKey);
         throw fault;
-      }
+      }finally{if(scheduled) clearImmediate(scheduled);}
       const {output,usage,finishReason,...metrics}=result;
       if(controller.signal.aborted){
-        store.finish(job.id,'FAILED',null,metrics,'JOB_CANCELLED');
-        keys?.record(token,{ok:false,usage});
+        store.finish(job.id,'FAILED',null,metrics,'JOB_CANCELLED',apiKey,usage);
         throw fail('JOB_CANCELLED');
       }
       // 對話查詢與串流都有各自的大小上限。
-      if(typeof output!=='string'||Buffer.byteLength(JSON.stringify(output))>maximumStoredOutput){
-        store.finish(job.id,'FAILED',null,null,'RESPONSE_LIMIT');
-        keys?.record(token,{ok:false,usage});
+      if(overLimit||typeof output!=='string'||Buffer.byteLength(JSON.stringify(output))>maximumStoredOutput){
+        store.finish(job.id,'FAILED',null,null,'RESPONSE_LIMIT',apiKey,usage);
         throw fail('RESPONSE_LIMIT');
       }
-      store.finish(job.id,'SUCCEEDED',output,{usage,finishReason,...metrics},null);
-      keys?.record(token,{ok:true,usage});
-      if(res.destroyed||!canSend) return;
+      if(sse){
+        pending+=highSurrogate;
+        if(!sse.matches(output,pending)){
+          store.finish(job.id,'FAILED',null,metrics,'STREAM_MISMATCH',apiKey,usage);
+          throw fail('STREAM_MISMATCH');
+        }
+        flush();
+      }
+      store.finish(job.id,'SUCCEEDED',output,{usage,finishReason,...metrics},null,apiKey,usage);
+      if(res.destroyed) return;
       recheck();
       const completed={...job,state:'SUCCEEDED',output,usage,finishReason,cleanup:{confirmed:true}};
       if(sse) sse.finish(completed);

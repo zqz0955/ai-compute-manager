@@ -9,7 +9,26 @@ import test from 'node:test';
 import {createHttpApp} from '../src/http-app.mjs';
 import {createPersonalApi} from '../src/personal-api.mjs';
 import {createPersonalKeys} from '../src/personal-keys.mjs';
+import {openPersonalStore} from '../src/personal-store.mjs';
 import {digest} from '../tools/files.mjs';
+import {checkOpenAiClient} from '../tools/fixtures/openai-client.mjs';
+
+test('工作終態與 Key 用量一起提交，失敗可重試且不會重複計數',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-usage-transaction-',['personal.sqlite','personal.sqlite-journal']);
+  const store=openPersonalStore(fixture.root);
+  t.after(async()=>{store.close();await fixture.clean();});
+  const apiKey='client',job=store.begin({thread:null,device:'node',model:'sample',prompt:null,apiKey});
+  const finish=usage=>store.finish(job.id,'SUCCEEDED','answer',{},null,apiKey,usage);
+  assert.throws(()=>finish({prompt_tokens:'invalid'}));
+  assert.equal(store.tasks()[0].state,'RUNNING');
+  assert.equal(store.keyUsage().get(apiKey).completed,0);
+  const usage={prompt_tokens:7,completion_tokens:3};
+  finish(usage);
+  assert.throws(()=>finish(usage),/PERSONAL_STORAGE_INVALID/);
+  const row=store.keyUsage().get(apiKey);
+  assert.deepEqual([store.tasks()[0].state,row.requests,row.completed,row.promptTokens,row.completionTokens],
+    ['SUCCEEDED',1,1,7,3]);
+});
 
 test('工作區線上簽發、最小權限、用量、輪替與撤銷共用最新登錄',async t=>{
   const owner='w'.repeat(43);
@@ -19,8 +38,10 @@ test('工作區線上簽發、最小權限、用量、輪替與撤銷共用最�
     {id:'owner',sha256:digest(owner),scopes:['personal:read','personal:run','personal:stop'],expiresAt:expiry},
     {id:'legacy:api',sha256:digest(former),scopes:['personal:run'],expiresAt:expiry}
   ]};
-  const keys=createPersonalKeys({read:()=>registry,save:next=>{registry=structuredClone(next);}});
-  const store={begin:()=>({id:'e17afc6e-2ab9-4373-b17b-f80fb146d8fb',createdAt:Date.now()}),finish:()=>{}};
+  const fixture=await createWorkspaceFixture('jcm-key-usage-',['personal.sqlite','personal.sqlite-journal']);
+  const store=openPersonalStore(fixture.root);
+  t.after(async()=>{store.close();await fixture.clean();});
+  const keys=createPersonalKeys({read:()=>registry,save:next=>{registry=structuredClone(next);}},store);
   const devices=async()=>[{id:'nx',status:'ONLINE',models:[{name:'sample',eligible:true,maxContext:4096,maxOutput:512}]}];
   const backend={devices,generate:async(_job,delta)=>{
     delta('answer');
@@ -68,6 +89,11 @@ test('工作區線上簽發、最小權限、用量、輪替與撤銷共用最�
   assert.equal((await reply.json()).usage.total_tokens,10);
   const usage=(await (await call(root)).json()).keys.find(key=>key.id===chatKey.id);
   assert.deepEqual([usage.requests,usage.completed,usage.promptTokens,usage.completionTokens],[1,1,7,3]);
+  if(process.env.ACM_RC2_SDK==='1'){
+    const receipt=await checkOpenAiClient({base:url,reader:chatKey.secret,runner:former,model:'nx/sample'});
+    assert.deepEqual(receipt.cases,['models','json','chat-sse','scope']);
+    t.diagnostic(JSON.stringify(receipt));
+  }
 
   const replacement=await call(root+'/'+view.id+'/rotate',owner,'POST',{ttlHours:4});
   assert.equal(replacement.status,200);
@@ -121,14 +147,26 @@ test('線上登錄在實際安裝持久化，程序重啟保留 Key，外部同�
   const creation=await call(root,operator,'POST',{name:'Live scope',ttlHours:1,permissions:['models']});
   assert.equal(creation.status,201);
   const {id,secret}=await creation.json();
+  const pinned=readFileSync(registry);
   assert.equal((await call('/v1/models',secret)).status,200);
+  assert.deepEqual(readFileSync(registry),pinned);
   assert.ok(!readFileSync(registry,'utf8').includes(secret));
   await service.close();
+  // 模擬從 Stable 冷升級：憑證內的基數只讀，增量保留在個人資料庫。
+  const legacy=JSON.parse(pinned);
+  const old=legacy.apiKeys.find(row=>row.id===id);
+  Object.assign(old,{requests:11,completed:3,promptTokens:17,lastUsedAt:old.createdAt});
+  writeFileSync(registry,JSON.stringify(legacy));
   service=await start();
   const after=(await (await call(root)).json()).keys.find(key=>key.id===id);
-  assert.equal(after.requests,1);
+  assert.deepEqual([after.requests,after.completed,after.promptTokens],[12,3,17]);
   assert.deepEqual(after.permissions,['models']);
   assert.equal((await call('/v1/models',secret)).status,200);
+  const rotated=await (await call(root+'/'+id+'/rotate',operator,'POST',{ttlHours:1})).json();
+  assert.equal(rotated.requests,13);
+  assert.equal(JSON.parse(readFileSync(registry)).apiKeys.find(row=>row.id===id).requests,11);
+  assert.equal((await call('/v1/models',secret)).status,401);
+  assert.equal((await call('/v1/models',rotated.secret)).status,200);
   const moved=join(install,'tokens-replaced.json');
   renameSync(registry,moved);
   writeFileSync(registry,readFileSync(moved),{mode:0o600});

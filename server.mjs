@@ -10,7 +10,6 @@ import {createPersonalApi} from './src/personal-api.mjs';
 import {createPersonalKeys} from './src/personal-keys.mjs';
 import {openPersonalStore} from './src/personal-store.mjs';
 import {personalObservation,sshObservation} from './src/personal-observations.mjs';
-import {openSshBackend} from './src/personal-ssh.mjs';
 import {fail} from './src/api-error.mjs';
 import {dirname} from 'node:path';
 import {absoluteLocalPath,containedIn} from './tools/lock.mjs';
@@ -66,22 +65,36 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
     }
     function observedResources(){return observations.nodes().map(row=>personalObservation(row,Date.now()));}
     if(options.personal){
-      let siteError;
+      let siteError,libraryIssue;
       if(sitePath){
-        try{site=openSshBackend(sitePath);}
-        catch(error){siteError=error.code??'PERSONAL_SITE_UNAVAILABLE';}
+        try{
+          const {openSshBackend}=await import('./src/personal-ssh.mjs');
+          site=openSshBackend(sitePath);
+        }catch(error){
+          if(error.code==='SSH_TRUST_CHANGED') siteError=error.code;
+          else if(error.code==='ENOENT') siteError='SITE_FILE_MISSING';
+          else if(['EACCES','EPERM','WINDOWS_STORAGE_ACL_UNSAFE','UNSAFE_PARENT_PERMISSIONS','PRIVATE_PERMISSIONS_REQUIRED']
+            .some(code=>code===error.code||code===error.message)) siteError='SITE_FILE_PERMISSIONS';
+          else siteError='PERSONAL_SITE_UNAVAILABLE';
+        }
       }
       if(options.modelLibrary){
         try{
           const path=absoluteLocalPath(options.modelLibrary),installation=dirname(dataDir);
           if(containedIn(installation,path)||containedIn(path,installation)) throw Error('MODEL_LIBRARY_PATH_OVERLAP');
           library=openModelLibrary(path,{limits:options.modelLibraryCapacity});
-        }catch{ /* 私人模型庫遇到中斷時保留現場，工作區仍可啟動。 */ }
+        }catch(error){
+          // 檔案錯誤的原始訊息可能帶有帳號與路徑，只傳出已知的處置類別。
+          const causes={MODEL_LIBRARY_PATH_OVERLAP:'PATH_OVERLAP',INSTALLATION_LOCKED:'LOCKED',
+            ENOENT:'MISSING',EACCES:'PERMISSIONS',EPERM:'PERMISSIONS',WINDOWS_STORAGE_ACL_UNSAFE:'PERMISSIONS',
+            PRIVATE_PERMISSIONS_REQUIRED:'PERMISSIONS',UNSAFE_PARENT_PERMISSIONS:'PERMISSIONS'};
+          libraryIssue=causes[error.code]??causes[error.message]??'VALIDATION_FAILED';
+        }
       }
       const backend={
         siteConfigured:!!site,
         maxParallel:site?.maxParallel??1,
-        devices:async()=>await site?.devices()??[],
+        devices:async options=>await site?.devices(options)??[],
         modelDisk:id=>site?.modelDisk(id)??null,
         changeModel:(...args)=>{
           if(!site) throw fail('MANAGED_MODELS_UNAVAILABLE');
@@ -98,8 +111,9 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         },
         hold:()=>site?.hold()??siteError??(!site?'PERSONAL_SITE_UNAVAILABLE':null)
       };
-      personal=createPersonalApi({store:openPersonalStore(dataDir),backend,keys:createPersonalKeys(tokenRegistry),library,
-        libraryConfigured:!!options.modelLibrary,requestStop:requestStop?()=>requestStop(close):undefined});
+      const store=openPersonalStore(dataDir);
+      personal=createPersonalApi({store,backend,keys:createPersonalKeys(tokenRegistry,store),library,
+        libraryConfigured:!!options.modelLibrary,libraryIssue,requestStop:requestStop?()=>requestStop(close):undefined});
     }
     recordStorageReady();
     server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,personal,privateWorkspaceOrigin:options.privateWorkspaceOrigin,
@@ -147,8 +161,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
     console.log('ACM_LISTEN='+JSON.stringify(service.info));
   } catch(cause){
     // 啟動診斷只發布內部固定錯誤識別，不回傳例外內的配置或機密。
-    const message=/^[A-Z0-9_]+$/.test(cause?.message ?? '') ? cause.message : cause?.code==='EADDRINUSE'
-      ? 'PORT_ALREADY_IN_USE' : 'STARTUP_VALIDATION_FAILED';
+    const systemErrors={EADDRINUSE:'PORT_ALREADY_IN_USE',ENOENT:'INSTALLATION_PATH_MISSING',
+      EACCES:'INSTALLATION_ACCESS_DENIED',EPERM:'INSTALLATION_ACCESS_DENIED',ENOSPC:'STORAGE_FULL',EROFS:'STORAGE_READ_ONLY'};
+    const message=/^[A-Z0-9_]+$/.test(cause?.message??'')?cause.message:
+      systemErrors[cause?.code]??'STARTUP_VALIDATION_FAILED';
     console.error('ACM_START_HOLD '+message);
     process.exitCode=1;
   }

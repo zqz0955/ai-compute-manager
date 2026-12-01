@@ -14,7 +14,7 @@ V2.0 個人模式在 8793 提供真實 `GET /v1/models` 與 `POST /v1/chat/compl
 
 ## SDK Base URL 與容量查詢
 
-SDK 的 Base URL 應設定為 `http://127.0.0.1:8793/v1`。SDK 會附加 `/chat/completions`。直接以 HTTP 呼叫時使用 `POST /v1/chat/completions`。若 SDK 把同一路段附加兩次，ACM 回傳 `404 CHAT_BASE_URL`，且不處理訊息。對正確端點使用其他方法會回傳 `405`。
+請在 API 中心複製目前連線的 Base URL。它包含私人入口使用的主機、埠及 `/v1`，例如預設桌面轉送的 `http://127.0.0.1:8793/v1`。SDK 會附加 `/chat/completions`。直接以 HTTP 呼叫時使用 `POST /v1/chat/completions`。路段重複會得到 `404 CHAT_BASE_URL`，ACM 會在讀取訊息之前拒絕請求。對正確端點使用其他方法會回傳 `405`。
 
 `GET /v1/models` 的 `acm_limits` 提供傳輸位元組、訊息原文字節及訊息數限制，以及保守 Context 估算參數。個別模型的 `acm_context` 與 `acm_max_output` 描述目前合格的資源預算。客戶端可用兩者在送出前判定整份資料是否可容納，實際派送仍重新核對設備。請保留原始訊息，依預算明確回報不足。
 

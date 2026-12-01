@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, lstatSync, openSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, parse, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { isQualifiedWorker } from './worker/admission.mjs';
-import { realInferenceDisabled } from './worker/real-one-shot.mjs';
+import { createRequire } from 'node:module';
+import { realInferenceDisabled } from './api-error.mjs';
 import { createSimulationWorker, freshEvidenceBudgetMs, hash, resultFor, tokenCount } from './worker/simulation.mjs';
 
 const applicationId = 0x41434d31;
@@ -273,6 +273,8 @@ function qualifiedRoster(mode, configured, worker, workers) {
       (workers !== undefined && (worker !== undefined || !Array.isArray(workers) || workers.length < 1 || workers.length > 16)))
     throw realInferenceDisabled();
   const roster = workers === undefined ? [worker] : [...workers];
+  // 只有資格驗證模式需要載入簽章及歷史記憶體契約。控制器仍同步驗證每個 worker。
+  const {isQualifiedWorker}=createRequire(import.meta.url)('./worker/admission.mjs');
   if (!roster.every(isQualifiedWorker)) throw realInferenceDisabled();
   const admissions = new Set(), keys = new Set(), aliases = new Set(), epochs = new Set();
   for (const {claim} of roster) {

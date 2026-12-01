@@ -214,8 +214,9 @@ function renderDevices(){
     for(const [label,value] of mode==='overview'?readings.slice(0,3):readings){
       const row=node('div');row.append(node('dt',label),node('dd',value));
       if(mode==='monitor'){
-        const used={CPU:metrics.cpuPercent,GPU:metrics.gpuPercent,記憶體:metrics.ramUsedBytes/metrics.ramBytes*100,
-          磁碟:metrics.diskUsedBytes/metrics.diskBytes*100}[label];
+        const used={CPU:metrics.cpuPercent,GPU:metrics.gpuPercent,
+          記憶體:Number.isFinite(metrics.ramUsedBytes)?metrics.ramUsedBytes/metrics.ramBytes*100:null,
+          磁碟:Number.isFinite(metrics.diskUsedBytes)?metrics.diskUsedBytes/metrics.diskBytes*100:null}[label];
         if(Number.isFinite(used)&&used>=0&&used<=100){
           const bar=node('meter');bar.min=0;bar.max=100;bar.value=used;
           bar.setAttribute('aria-label',label+' 使用率');row.append(bar);
@@ -233,6 +234,7 @@ function renderDevices(){
     if(mode!=='models') return box;
     box.append(node('p','駐留模型　'+(stale||item.resident===null?'未知':item.resident?.join('、')||'目前無駐留')));
     if(stale||item.modelDataStale) box.append(node('p','模型清單沿用最近取得的資料。','muted'));
+    if(item.inventorySampledAt) box.append(node('small','模型盤點時間　'+time(item.inventorySampledAt)));
     const models=node('ul');
     for(const entry of item.models??[]){
       const row=node('li',entry.name);

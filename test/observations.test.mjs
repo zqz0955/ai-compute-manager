@@ -75,6 +75,9 @@ test('本機 CPU 使用率根據相鄰樣本，保留有效零值及不可核對
   assert.equal(node.metrics.diskUsedBytes,0);
   assert.equal(node.metrics.gpuPercent,null);
   assert.equal(node.models,null);
+  const incomplete=createLocalMonitor('unused',{linux:true,readCpus:()=>[],readMemory:()=>[100,NaN]})();
+  assert.equal(incomplete.ramBytes,100);
+  assert.equal(incomplete.metrics.ramUsedBytes,null);
 });
 
 test('真實本機 HTTP：簽章遙測的角色、節點證據、空清單與重啟不重播',async t=>{

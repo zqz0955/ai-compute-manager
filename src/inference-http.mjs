@@ -130,8 +130,10 @@ export function createCompletionStream(res,job,kind,includeUsage=false,maximumBy
   function role(provisional){
     if (chat&&!res.headersSent) choice({delta:{role:'assistant'},finish_reason:null},provisional);
   }
+  const matches=(output,pending='')=>output.startsWith(preview)&&output.startsWith(pending,preview.length);
   return {
     start:()=>role(true),
+    matches,
     delta(fragment){
       role(true);
       content(fragment,true);
@@ -139,7 +141,7 @@ export function createCompletionStream(res,job,kind,includeUsage=false,maximumBy
     finish(result){
       const response=complete(result,kind);
       // 暫定內容一旦送出，只有完整結果相符且終態已提交才能送出完成訊號。
-      if (!result.output.startsWith(preview)) throw fail('STREAM_MISMATCH');
+      if (!matches(result.output)) throw fail('STREAM_MISMATCH');
       role(false);
       content(result.output.slice(preview.length),false);
       choice({...(chat?{delta:{}}:{text:''}),finish_reason:response.choices[0].finish_reason},false);

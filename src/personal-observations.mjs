@@ -8,7 +8,7 @@ export function sshObservation(row){
     models:row.modelDataStale||row.ollama!=='ONLINE'?null:row.models.map(model=>({
       id:model.name,digest:model.digest,sizeBytes:model.size,context:model.modelContext,device:'cpu'
     })),
-    resident:row.resident};
+    resident:row.modelDataStale?null:row.resident};
 }
 
 export function personalObservation(node,now){

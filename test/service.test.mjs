@@ -18,6 +18,21 @@ function run(...args){
   return JSON.parse(result.stdout);
 }
 
+test('啟動時缺少設定只回傳可處理的原因，不回傳私人路徑',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-startup-',[]);
+  t.after(()=>fixture.clean());
+  const result=spawnSync(process.execPath,['server.mjs','--config',join(fixture.root,'config.json')],{
+    windowsHide:true,encoding:'utf8',timeout:15000});
+  assert.equal(result.status,1);
+  assert.equal(result.stderr.trim(),'ACM_START_HOLD INSTALLATION_PATH_MISSING');
+  if(process.platform==='win32'){
+    const launch=spawnSync(process.env.ComSpec,['/d','/c','start.cmd',join(fixture.root,'config.json'),join(fixture.root,'site.json')],
+      {windowsHide:true,encoding:'utf8',timeout:15000});
+    assert.equal(launch.status,1);
+    assert.equal(launch.stderr.trim(),result.stderr.trim());
+  }
+});
+
 test('實際本機服務保留 SQLite、兩種 Token 與舊歷史隔離，來源換檔拒絕',async t=>{
   const names=['config.json','tokens.json','tokens-old.json','install-manifest.json','maintenance.lock','storage-seal.json',
     'data/controller.sqlite','data/telemetry.sqlite','data/legacy-history.json','data/controller.sqlite-wal',
