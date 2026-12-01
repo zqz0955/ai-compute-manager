@@ -1,14 +1,18 @@
-# ACM V2.0 Windows 私人工作區
+# ACM V2.0 私人工作區
 
 ## 日常操作
 
-在桌面 `ai lab\AI Compute Manager` 雙擊 **啟動 ACM V2.0 候選**。Windows 開啟 `http://127.0.0.1:8793/personal` 並使用一次性票證登入。對話頁可選設備、模型和參數。選單提供設備總覽、即時監控、AI 聊天、模型中心、任務中心、監控歷史、效能分析、API 管理與設定。每次只顯示選定頁面。設定內的進階管理在同一分頁沿用工作區登入。工作紀錄保留完成、失敗與未確認的工作，對話保留每輪內容。API 呼叫保留工作及效能，省略輸入與完整回覆的歷史存檔。
+使用 Linux 常駐控制器的參考站點，在 Windows 桌面 `ai lab\AI Compute Manager` 雙擊 **AI Compute Manager V2.0**。啟動器核對私人網路與 SSH 主機身分，建立本機轉送後，瀏覽器開啟 `http://127.0.0.1:8793/personal`。首次登入可用同資料夾的 **取得 ACM 遠端登入憑證**。**停止 ACM 遠端轉送** 會關閉這台電腦的連線，NX 繼續提供服務。
 
-雙擊 **正常停止 ACM V2.0 候選** 或使用頁面的正常停止。執行中若有工作，停止按鈕等候工作收尾後才可使用。控制台 Ctrl+C 會停止接收新工作並等候已送出工作收尾。關閉分頁只停止本次瀏覽器讀取。個人工作可手動或自動選擇設備。瀏覽器顯示實際設備及運算模式。
+側欄提供設備總覽、即時監控、AI 聊天、模型中心、任務中心、監控歷史、效能分析、API 管理與設定。聊天與雙軌比較各自保存完整輪次。API 呼叫保存工作及效能統計，省略輸入與完整回覆的歷史存檔。
+
+自行部署 Windows 本機控制器時，可使用其啟動入口與一次性登入票證。正常停止會等候已送出的工作收尾。Linux 常駐控制器由部署主機的 systemd 管理。推論進行中可在工作區個別取消，回到任務中心確認終態。關閉分頁後仍可能有工作正在設備上收尾。
 
 兩台 Jetson 使用固定 SSH 身分、主機金鑰與已設定的 Ollama 端點。Windows 提供本機資源觀測。即時監控顯示可讀取的真實 CPU、記憶體、磁碟、溫度及 GPU 負載、模型摘要與駐留。缺值會顯示未知。工作區省略輸出上限時，依所選設備與 Context 計算預算。設定上限為 32,768 Context 及 4,096 個輸出 token，實際可用範圍依站點、模型和記憶體決定。派送前再次核對設備資源。Auto 優先保留可容納的最近完整輪次，舊內容可從聊天頁往前載入。管理 Dashboard 使用原有的分權憑證入口。
 
 ## 登入及 API 憑證
+
+遠端 Windows 客戶端的 **取得 ACM 遠端登入憑證** 會解密此登入帳號保存的工作區憑證。請在終端視窗開啟期間將它貼入工作區。個別客戶端使用 API 管理頁簽發的專用 Key。自行安裝 Linux 站點的擁有者可依 Linux 安裝指南在主機私有終端建立第一把工作區憑證。[Linux 帳號、憑證與安裝](V2-LINUX-CONTROLLER.md)
 
 **取得 ACM V2.0 登入憑證** 使用當前安裝槽既有的 Windows DPAPI 憑證。是同一台 Windows、同一登入帳號可解密的工作區擁有者憑證。從本機剪貼簿貼到工作區的「存取憑證」。該項目排除 Windows 剪貼簿歷程和跨裝置同步，若仍相同會在 90 秒後清除。直接按桌面啟動仍會使用一次性登入票證。
 
@@ -63,6 +67,16 @@ with OpenAI(
 
 ## 私人遠端使用
 
+**Linux 常駐控制器。** 筆電、桌機或具本機轉送功能的手機 SSH 客戶端，可使用已核對的 SSH 主機別名建立下列轉送。私人網路可由既有 VPN 或可信 LAN 提供。在瀏覽器使用 `http://127.0.0.1:8793/personal`，程式使用 `http://127.0.0.1:8793/v1`。Windows 參考客戶端會於網路切換後重新核對路由及主機金鑰。手機直接使用 HTTPS 需要綁定私人位址的代理、可驗證的憑證與實機連線驗收。[私人 HTTPS 部署](V2-PRIVATE-HTTPS.md)
+
+~~~sh
+ssh -N -T -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -L 127.0.0.1:8793:127.0.0.1:8793 acm-controller
+~~~
+
+**Windows 擔任控制器。** 下列 Unix socket 流程供仍將控制器與資料安裝在 Windows 的站點使用。
+
 先從 **API 管理** 建立一把名稱對應該客戶端的專用 Key。在 Windows 的維護入口選「開啟私人 SSH 轉送」，輸入已登錄的 Jetson 識別。控制台會顯示 ACM_PRIVATE_SOCKET。轉送使用既有 SSH 身分，在該 Jetson 帳號的私有目錄建立 Unix socket，最長兩小時，可用 Ctrl+C 結束。Windows 仍使用 loopback，Jetson 使用 Unix socket。
 
 從能登入該 Jetson 同一帳號的電腦連上後，可在 Jetson 的 Bash 執行：
@@ -82,7 +96,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8793:SOCKET user@jetson
 
 將 SOCKET 換成實際 Unix socket 路徑，並用可驗證主機金鑰的設備名稱及原獲授權帳號。轉送用戶端的本機埠固定為 8793。此埠若已被占用，先確認負責該埠的本機服務。成功後在第二台電腦使用 `http://127.0.0.1:8793/v1` 與專用 API Key，先請求 `/v1/acm-connection`，再使用模型或 Chat Completions。日後 401 請檢查 Key 到期、輪替及撤銷，連線失敗請檢查兩端 SSH 與控制器是否在線。[OpenSSH 轉送](https://man.openbsd.org/ssh.1)
 
-轉送依賴 Windows 控制器持續在家中在線。筆電離家時，可由另一台低功耗常駐 Windows 管理家中 Jetson，沿用 DPAPI、SSH 與復原流程。Jetson 擔任控制中心需先驗證 Linux 的個人站點、密鑰、持久化工作與守門。兩種方案都應把 ACM 留在 loopback，再經私有網路及 SSH 連接。手機、外部網路與常駐控制器尚待驗收。
+以上 Unix socket 流程需要 Windows 控制器在線。Linux 常駐站點可讓筆電離線或離家。每台運算設備各自核對現役控制器的排他派送權。[派送權與回滾](V2-DISPATCH-OWNERSHIP.md)
 
 ## 取消與量測
 
@@ -98,4 +112,12 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8793:SOCKET user@jetson
 
 RC2 憑證登錄多了名稱、權限及用量欄。冷備份可保存這些資訊，還原後封存的 Key 維持撤銷。需回到 RC1 時，先冷備份目前 RC2，使用維護選項 8 並指定 RC1 程式與 RC2 升級前備份，在新的資料槽啟動。RC2 資料槽仍可切回，RC1 槽另行簽發登入憑證。
 
-模型新增或刪除涉及共用 Ollama 模型庫，留在設備維護流程。受控自動派送、GPU 及生產多設備資格依 H3、H4、H5 和 CLEANUP 判定。
+在「模型中心」搜尋模型、容量預檢、確認下載後，可將已驗證的私人副本安裝到選定設備。安裝成功後可在聊天、雙軌和 API 中使用。移除設備副本、刪除下載存檔各有個別確認。共用 Ollama 模型庫的寫入依設備政策；受控自動派送與 GPU 資格依 H3、H4、H5 和 CLEANUP 判定。[私人模型庫操作](V2-MODEL-LIBRARY.md)
+
+聊天預設依設備與模型的可用容量選擇上下文。若你選定的設備離線、模型暫時無法載入，或指定的 GPU、上下文超出目前容量，聊天頁會保留選擇並顯示原因。可等待設備恢復或在頁面改選，輸入中的提示會留在原處。
+
+## English quick start
+
+For a resident Linux controller, open the Windows desktop launcher or establish the pinned SSH local forward above from a private network. Sign in at `http://127.0.0.1:8793/personal` with the workspace credential. Create a separate scoped key in **API Management** for each client and use the base URL `http://127.0.0.1:8793/v1`. Closing the client tunnel leaves the resident controller running.
+
+Use **Model Center** to verify, download and install a private model on an eligible device. Chat selects a context from the model and device budgets by default. If your chosen device, model, GPU, or fixed context becomes unavailable, the composer keeps your draft and selection. Wait for capacity to recover or choose another setting. Dual chat uses separate eligible CPU devices. The browser shows the context used and how many earlier turns fit. For direct mobile HTTPS access, configure a trusted private gateway and verify it from the actual phone. [Private model library](V2-MODEL-LIBRARY.md) · [Private HTTPS](V2-PRIVATE-HTTPS.md)

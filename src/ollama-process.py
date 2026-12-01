@@ -3,6 +3,7 @@ import json
 import os
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -57,4 +58,9 @@ def stop_engine(process):
                 return False
             os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=6)
+    # 主程序退出後，runner 可能稍晚才被回收。此處只觀察群組，不再以舊 PID 發送訊號。
+    for _ in range(30):
+        if group_gone(process.pid):
+            return True
+        time.sleep(.1)
     return group_gone(process.pid)

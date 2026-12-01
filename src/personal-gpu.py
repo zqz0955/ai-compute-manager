@@ -26,7 +26,7 @@ ORIGINAL = Path("/usr/share/ollama/.ollama/models")
 MANIFEST = Path("manifests/registry.ollama.ai/library/qwen3.5/2b-q4_K_M")
 RESIDENT_PROOF = Path("/etc/acm-personal-gpu.json")
 RESIDENT_DEVICES = ("/dev/nvmap", "/dev/nvgpu/igpu0/ctrl", "/dev/nvgpu/igpu0/as",
-                    "/dev/nvgpu/igpu0/channel", "/dev/nvgpu/igpu0/tsg")
+                    "/dev/nvgpu/igpu0/channel", "/dev/nvgpu/igpu0/tsg", "/dev/dri/renderD128")
 MIN_AVAILABLE = 8 * 1024 * 1024
 STOP_AVAILABLE = 6 * 1024 * 1024
 
@@ -212,16 +212,25 @@ def probe_cuda_driver(root):
     return 46
 
 
+def resident_render_matches():
+    device = Path(RESIDENT_DEVICES[-1])
+    info = device.lstat()
+    if not stat.S_ISCHR(info.st_mode) or info.st_uid != 0 or device.resolve(strict=True) != device:
+        return False
+    char_device = Path("/sys/dev/char") / f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}"
+    return char_device.resolve(strict=True) == Path("/sys/devices/platform/bus@0/13e00000.host1x/drm/drm/renderD128")
+
+
 def qualified_resident():
     info = RESIDENT_PROOF.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or
             info.st_mode & 0o022 or info.st_size > 2048):
         return False
     evidence = json.loads(RESIDENT_PROOF.read_bytes())
-    expected = {"version": 2, "machineSha256": sha(Path("/etc/machine-id")), "model": MODEL,
+    expected = {"version": 3, "machineSha256": sha(Path("/etc/machine-id")), "model": MODEL,
                 "devices": list(RESIDENT_DEVICES),
                 "assetSha256": MANIFEST_SHA, "engineSha256": ENGINE_SHA, "cudaSha256": CUDA_SHA}
-    return evidence == expected and all(os.access(path, os.R_OK | os.W_OK) for path in RESIDENT_DEVICES)
+    return evidence == expected and resident_render_matches() and all(os.access(path, os.R_OK | os.W_OK) for path in RESIDENT_DEVICES)
 
 
 def mem():
@@ -243,6 +252,15 @@ def temperature():
         except (OSError, ValueError):
             continue
     return max(values) if values else None
+
+
+def released_memory(floor):
+    # Jetson 的共享記憶體可能稍晚才歸還；仍須量到原門檻，逾時保持封鎖。
+    for attempt in range(33):
+        available = mem()[0]
+        if available >= floor or attempt == 32:
+            return available
+        time.sleep(.25)
 
 
 def emit(frame):
@@ -326,7 +344,8 @@ def main():
     sampled = {"minAvailableKiB": available, "maxSizeVram": 0, "samples": 0, "maxC": thermal / 1000}
     danger = []
     terminal = None
-    clean = False
+    engine_exited = False
+    scratch_removed = False
     observations = None
     phase = "START"
     fault = None
@@ -410,6 +429,10 @@ def main():
                     connection.close()
                 if terminal is None or terminal.get("model") != MODEL:
                     raise ValueError("GPU terminal frame missing")
+                if resident and action == "trial":
+                    print("ACM_GPU_ENGINE_END=" + json.dumps({"done": True, "evalCount": terminal.get("eval_count"),
+                          "samples": sampled["samples"], "maxSizeVram": sampled["maxSizeVram"]}),
+                          file=sys.stderr, flush=True)
                 phase = "UNLOAD"
                 for _ in range(20):
                     if json_get(port, "/api/ps")["models"] == []:
@@ -420,8 +443,8 @@ def main():
                 ended.set()
                 if observer:
                     observer.join(timeout=3)
-                clean = stop_engine(process)
-                if clean:
+                engine_exited = stop_engine(process)
+                if engine_exited:
                     log.seek(0)
                     report = log.read(2 * 1024 * 1024).decode("utf-8", "replace")
                     layers = re.findall(r"offloaded\s+(\d+)/(\d+)\s+layers to GPU", report, re.I)
@@ -433,30 +456,39 @@ def main():
         fault = type(error).__name__
         terminal = None
     finally:
-        current = scratch.lstat()
-        if current.st_ino != info.st_ino or current.st_dev != info.st_dev or not stat.S_ISDIR(current.st_mode):
-            clean = False
-        else:
-            try:
+        try:
+            current = scratch.lstat()
+            if current.st_ino == info.st_ino and current.st_dev == info.st_dev and stat.S_ISDIR(current.st_mode):
                 scratch.rmdir()
-            except OSError:
-                clean = False
-    if not clean:
-        return 46
+                scratch_removed = True
+        except OSError:
+            pass
     # 無論推論成敗，都先核對共享記憶體已回復，才能釋放工作標記。
+    floor = max(STOP_AVAILABLE, available - 1024 * 1024)
     try:
-        available_after = mem()[0]
+        available_after = released_memory(floor) if engine_exited and scratch_removed else mem()[0]
     except (OSError, ValueError, KeyError):
-        return 46
-    if available_after < max(STOP_AVAILABLE, available - 1024 * 1024):
+        available_after = None
+    if not engine_exited or not scratch_removed or available_after is None or available_after < floor:
+        print("ACM_GPU_CLEANUP=" + json.dumps({"phase": phase, "engineGroupExited": engine_exited,
+              "scratchRemoved": scratch_removed, "availableBeforeKiB": available, "availableAfterKiB": available_after,
+              "emptyBeforeStop": observations == "EMPTY", "terminal": terminal is not None,
+              "offloadedLayers": sampled.get("offloadedLayers"), "maxSizeVram": sampled["maxSizeVram"], "fault": fault}),
+              file=sys.stderr, flush=True)
         return 46
     if terminal is None or danger or observations != "EMPTY" or sampled["maxSizeVram"] <= 0 or (
-        sampled.get("offloadedLayers", 0) <= 0 or sampled.get("context") != options["num_ctx"]
+        not 0 < sampled.get("offloadedLayers", 0) <= sampled.get("totalLayers", 0) or
+        sampled.get("context") != options["num_ctx"]
     ):
         print("ACM_GPU_DIAG=" + json.dumps({**sampled, "phase": phase, "danger": bool(danger),
               "empty": observations == "EMPTY", "terminal": terminal is not None, "fault": fault}), file=sys.stderr, flush=True)
         return 48
-    assets(root, False)
+    try:
+        assets(root, False)
+    except (OSError, ValueError, KeyError, TypeError):
+        if resident and action == "trial":
+            print("ACM_GPU_POSTFLIGHT_ASSET_CHECK_FAILED", file=sys.stderr, flush=True)
+        raise
     sampled.update({"availableBeforeKiB": available, "availableAfterKiB": available_after,
                     "emptyBeforeStop": True, "engineGroupExited": True})
     terminal["acm_gpu"] = sampled

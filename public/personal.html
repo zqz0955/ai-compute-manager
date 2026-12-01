@@ -89,7 +89,7 @@
             <details>
               <summary>推論參數</summary>
               <div class="parameters">
-                <label>上下文<select id="model-context"><option value="4096">4,096 tokens</option></select></label>
+                <label>上下文<select id="model-context"><option value="auto">自動</option></select></label>
                 <label>溫度<input id="temperature" type="number" min="0" max="1" step="0.1" value="0.2"></label>
                 <label>Top-p<input id="top-p" type="number" min="0.05" max="1" step="0.05" value="0.9"></label>
                 <label>輸出 token 上限<input id="max-tokens" type="number" min="1" max="4096" placeholder="自動"></label>
@@ -99,6 +99,7 @@
             <button id="send" class="primary" type="submit" disabled>送出</button>
           </div>
           <p id="activity" class="muted" role="status" hidden></p>
+          <p id="chat-availability" class="muted" role="status" hidden></p>
           <p id="chat-hint" class="muted">自動帶入可容納的最近對話。</p>
         </form>
         <section id="compare-chat" hidden aria-labelledby="compare-title">

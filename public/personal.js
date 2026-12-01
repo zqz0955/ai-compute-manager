@@ -126,7 +126,17 @@ function selectedModels(){
 function controls(){
   const eligible=selectedModels();
   const working=busy||comparison.running;
-  el('send').disabled=!token||working||workspaceState.busy||Boolean(workspaceState.hold)||!eligible.length||!model.value;
+  const selected=eligible.find(row=>row.name===model.value);
+  const gpuBlocked=processor.value==='gpu'&&!selected?.gpu?.available;
+  const contextBlocked=el('model-context').selectedOptions[0]?.disabled;
+  const availability=device.selectedOptions[0]?.disabled?'所選設備目前無法接收工作。請等待設備恢復，或選擇其他設備。':
+    model.value&&!selected?'所選模型目前無法在這台設備推論。請等待模型恢復，或選擇其他模型。':
+    gpuBlocked?'所選 GPU 目前無法使用。'+stateText(selected?.gpu?.reason??'GPU_OFFLOAD_UNVERIFIED'):
+    contextBlocked?'所選上下文超過目前可用容量。請選擇自動或較小的上下文。':'';
+  const status=el('chat-availability');
+  if(status.textContent!==availability) status.textContent=availability;
+  status.hidden=!availability;
+  el('send').disabled=!token||working||workspaceState.busy||Boolean(workspaceState.hold)||!selected||Boolean(availability);
   el('cancel-job').hidden=!busy;
   el('cancel-job').disabled=!chatJob||chatJob.cancelRequested;
   device.disabled=busy;
@@ -143,24 +153,36 @@ function modelParameters(){
   const selected=selectedModels().find(item=>item.name===model.value);
   const context=el('model-context'),output=el('max-tokens');
   processor.querySelector('[value="gpu"]').disabled=!selected?.gpu?.available;
-  if(processor.value==='gpu'&&!selected?.gpu?.available) processor.value='auto';
   const gpu=processor.value==='gpu'?selected?.gpu:null;
-  const previous=context.value,max=gpu?.maxContext??selected?.maxContext??0;
+  const previous=context.value||'auto',max=gpu?.maxContext??selected?.maxContext??0;
   const allowed=[2048,4096,8192,16384,32768].filter(value=>value<=max);
-  context.replaceChildren(...(allowed.length?[new Option('自動','auto')]:[]),
+  context.replaceChildren(new Option('自動','auto'),
     ...allowed.map(value=>new Option(value.toLocaleString()+' tokens',value)));
-  if(previous==='auto'||allowed.includes(Number(previous))) context.value=previous;
-  else context.value=String(Math.min(4096,max));
+  // 採樣或切換設備時保留明確指定的參數，讓使用者自行決定是否改用自動。
+  if(previous!=='auto'&&!allowed.includes(Number(previous))){
+    const unavailable=new Option(Number(previous).toLocaleString()+' tokens（目前不可用）',previous);
+    unavailable.disabled=true;context.add(unavailable);
+  }
+  context.value=previous;
   context.disabled=!allowed.length;
   output.max=String(gpu?.maxOutput??selected?.maxOutput??512);
   controls();
+}
+function keepChatSelection(select,value){
+  if(!value) return;
+  if(!Array.from(select.options).some(option=>option.value===value)){
+    const unavailable=new Option(value+'（目前不可用）',value);
+    unavailable.disabled=true;
+    select.add(unavailable);
+  }
+  select.value=value;
 }
 function renderModel(){
   const selected=model.value;
   const items=selectedModels();
   model.replaceChildren(...items.map(item=>new Option(item.name,item.name)));
   if(!items.length) model.add(new Option('無可用模型',''));
-  if(items.some(item=>item.name===selected)) model.value=selected;
+  keepChatSelection(model,selected);
   modelParameters();
 }
 
@@ -295,8 +317,8 @@ async function refreshDevices(){
     }));
     if(nodes.some(item=>item.status==='ONLINE'&&item.models?.some(entry=>entry.eligible)))
       device.add(new Option('自動選擇設備','auto'));
-    const available=[...device.options].filter(option=>!option.disabled);
-    device.value=available.some(option=>option.value===previous)?previous:available[0]?.value??'';
+    if(previous) keepChatSelection(device,previous);
+    else device.value=Array.from(device.options).find(option=>!option.disabled)?.value??'';
     el('model-policy').textContent=state.modelChanges.reason;
     el('controlled').textContent='等待 '+state.controlled.reason+' 資格與資源狀態核對。';
     if(!busy && state.hold) notice(stateText(state.hold));
@@ -565,6 +587,7 @@ window.addEventListener('hashchange',visitLocation);
 device.addEventListener('change',renderModel);
 model.addEventListener('change',modelParameters);
 processor.addEventListener('change',modelParameters);
+el('model-context').addEventListener('change',controls);
 el('refresh-devices').addEventListener('click',()=>void refreshDevices());
 el('refresh-monitor').addEventListener('click',()=>void refreshDevices());
 el('models-node').addEventListener('change',renderDevices);

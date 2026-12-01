@@ -76,7 +76,36 @@ for status,after,expected in [(48,baseline,48),(46,baseline,46),(48,baseline-2*1
     execFileSync(python,['-I','-B','-c',check,worker],{encoding:'utf8',timeout:10000});
   });
 
+test('late reclamation uses the original memory floor and never signals an exited engine',
+  {skip:process.platform==='win32'&&!process.env.ACM_TEST_PYTHON},()=>{
+    const files=['ollama-process.py','personal-gpu.py'].map(name=>fileURLToPath(new URL('../src/'+name,import.meta.url)));
+    const check=String.raw`import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+ns={"__name__":"fixture"}
+for source in sys.argv[1:]:
+    exec(Path(source).read_text(encoding="utf-8"),ns)
+with patch("time.sleep") as sleep, patch("os.killpg",create=True) as signal_group:
+    proc=Mock(pid=1234)
+    proc.poll.return_value=0
+    ns["group_gone"]=Mock(side_effect=[False,False,True])
+    assert ns["stop_engine"](proc) and sleep.call_count==2
+    ns["group_gone"]=Mock(return_value=False)
+    sleep.reset_mock()
+    assert not ns["stop_engine"](proc) and 0<sleep.call_count<=30
+    signal_group.assert_not_called()
+    sleep.reset_mock()
+    ns["mem"]=Mock(side_effect=[(90,0),(99,0),(100,0)])
+    assert ns["released_memory"](100)==100 and sleep.call_count==2
+    sleep.reset_mock()
+    ns["mem"]=Mock(return_value=(99,0))
+    assert ns["released_memory"](100)<100 and 0<sleep.call_count<=32
+`;
+    execFileSync(process.env.ACM_TEST_PYTHON??'python3',['-I','-B','-c',check,...files],{timeout:10000});
+  });
+
 const fixture=String.raw`import json
+import os
 import stat
 import sys
 from pathlib import Path
@@ -87,9 +116,9 @@ source = Path(sys.argv[1]).read_text(encoding="utf-8")
 exec(compile(source, "personal-gpu.py", "exec"), namespace)
 namespace["sha"] = lambda _path: "m" * 64
 receipt = {
-    "version": 2, "machineSha256": "m" * 64, "model": namespace["MODEL"],
+    "version": 3, "machineSha256": "m" * 64, "model": namespace["MODEL"],
     "devices": ["/dev/nvmap", "/dev/nvgpu/igpu0/ctrl", "/dev/nvgpu/igpu0/as",
-                "/dev/nvgpu/igpu0/channel", "/dev/nvgpu/igpu0/tsg"],
+                "/dev/nvgpu/igpu0/channel", "/dev/nvgpu/igpu0/tsg", "/dev/dri/renderD128"],
     "assetSha256": namespace["MANIFEST_SHA"], "engineSha256": namespace["ENGINE_SHA"],
     "cudaSha256": namespace["CUDA_SHA"],
 }
@@ -99,6 +128,25 @@ info = proof.lstat.return_value
 info.st_uid, info.st_nlink, info.st_mode, info.st_size = 0, 1, stat.S_IFREG | 0o644, 500
 namespace["RESIDENT_PROOF"] = proof
 check = namespace["qualified_resident"]
+render_check = namespace["resident_render_matches"]
+render = Path("/dev/dri/renderD128")
+char_device = Path("/sys/dev/char/226:128")
+expected = Path("/sys/devices/platform/bus@0/13e00000.host1x/drm/drm/renderD128")
+device_info = Mock(st_mode=stat.S_IFCHR | 0o660, st_uid=0, st_rdev=123)
+device_major = patch.object(os,"major",return_value=226,create=True)
+device_minor = patch.object(os,"minor",return_value=128,create=True)
+device_major.start();device_minor.start()
+with patch.object(Path,"lstat",return_value=device_info), patch.object(Path,"resolve",autospec=True,
+        side_effect=lambda p,strict: render if p==render else expected if p==char_device else None):
+    assert render_check()
+with patch.object(Path,"lstat",return_value=device_info), patch.object(Path,"resolve",autospec=True,
+        side_effect=lambda p,strict: render if p==render else Path("/sys/devices/platform/13800000.display/drm/renderD128")):
+    assert not render_check()
+device_major.stop();device_minor.stop()
+namespace["resident_render_matches"] = lambda: False
+with patch("os.access", return_value=True):
+    assert not check()
+namespace["resident_render_matches"] = lambda: True
 with patch("os.access", return_value=True):
     assert check()
 with patch("os.access", side_effect=lambda path, _mode: path != "/dev/nvgpu/igpu0/ctrl"):
@@ -111,6 +159,8 @@ with patch("os.access", return_value=True):
         proof.read_bytes.return_value = json.dumps({**receipt, key: "x" * 64}).encode()
         assert not check()
     proof.read_bytes.return_value = json.dumps({**receipt, "version": 1}).encode()
+    assert not check()
+    proof.read_bytes.return_value = json.dumps({**receipt, "version": 2, "devices": receipt["devices"][:-1]}).encode()
     assert not check()
     proof.read_bytes.return_value = json.dumps({**receipt, "devices": ["/dev/nvhost-ctrl-gpu"]}).encode()
     assert not check()
@@ -145,7 +195,29 @@ runuser() {
       const result=spawnSync('/bin/sh',['-c',command,'fixture',area.root,workerExit],{encoding:'utf8',timeout:10000});
       assert.equal(result.status,expected,result.stderr);
       assert.equal(result.stdout.trim(),expected?'':'PARSER_REACHED');
-      assert.equal(result.stderr.trim(),expected?'GPU_TRIAL_WORKER_FAILED':'');
+      assert.equal(result.stderr.trim(),expected?'ACM_GPU_WORKER_EXIT=49\nGPU_TRIAL_WORKER_FAILED':'');
+    }
+  });
+
+test('install requires an answer, a terminal frame and measured GPU reclamation',
+  {skip:process.platform==='win32'&&!process.env.ACM_TEST_PYTHON},async ()=>{
+    const source=await readFile(new URL('../tools/linux/qualify-nx-gpu.sh',import.meta.url),'utf8');
+    const parse=source.match(/python3 -I -B -c '\r?\n(import json,sys[\s\S]*?)\r?\n' < "\$evidence\/trial-stream\.txt"/u);
+    assert.ok(parse);
+    const model='qwen3.5:2b-q4_K_M';
+    const part={model,done:false,message:{content:'Verified'}};
+    const gpu={engineGroupExited:true,emptyBeforeStop:true,offloadedLayers:25,totalLayers:25,maxSizeVram:1600000000,
+      samples:50,context:4096,minAvailableKiB:9000000,availableBeforeKiB:11000000,availableAfterKiB:10800000};
+    const done={model,done:true,eval_count:6,acm_gpu:gpu};
+    for(const [frames,expected] of [
+      [[part,done],0], [[part],1], [[done],1], [[part,{...done,acm_gpu:{...gpu,maxSizeVram:0}}],1],
+      [[part,{...done,acm_gpu:{...gpu,engineGroupExited:'true'}}],1],
+      [[part,{...done,acm_gpu:{...gpu,availableAfterKiB:9951423}}],1],
+      [[part,{...done,acm_gpu:{...gpu,offloadedLayers:26}}],1]
+    ]){
+      const input='HTTP/1.1 200 OK\n\n'+frames.map(frame=>JSON.stringify(frame)).join('\n')+'\n';
+      const got=spawnSync(process.env.ACM_TEST_PYTHON??'python3',['-I','-B','-c',parse[1]],{input,encoding:'utf8',timeout:10000});
+      assert.equal(got.status,expected,got.stderr);
     }
   });
 
@@ -180,7 +252,9 @@ withdraw_nx_gpu() { :; }
     for(const [record,status] of [
       [{version:1},1],
       [{version:2,devices:['/dev/test-gpu-a']},1],
-      [{version:2,devices:['/dev/test-gpu-a','/dev/test-gpu-b']},0]
+      [{version:2,devices:['/dev/test-gpu-a','/dev/test-gpu-b']},1],
+      [{version:3,devices:['/dev/test-gpu-a']},1],
+      [{version:3,devices:['/dev/test-gpu-a','/dev/test-gpu-b']},0]
     ]){
       await writeFile(proof,JSON.stringify(record));
       const result=spawnSync('/bin/sh',['-c',script,'fixture',area.root,process.execPath],{encoding:'utf8',timeout:10000});

@@ -54,16 +54,21 @@ idle() {
       python3 -I -B -c 'import json,sys; sys.exit(json.load(sys.stdin).get("models") != [])'
 }
 idle || fail GPU_RESOURCE_HOLD
-# JetPack 6 的 nvidia-gpu-v2 與舊 nvhost 節點有不同的裝置身分。
-set -- /dev/nvmap /dev/nvgpu/igpu0/ctrl /dev/nvgpu/igpu0/as /dev/nvgpu/igpu0/channel /dev/nvgpu/igpu0/tsg
+# 同號的 DRM 裝置可能屬於顯示器；權限同時綁定設備路徑與實體 host1x。
+render=/dev/dri/renderD128
+render_id=platform-13e00000.host1x
+set -- /dev/nvmap /dev/nvgpu/igpu0/ctrl /dev/nvgpu/igpu0/as /dev/nvgpu/igpu0/channel /dev/nvgpu/igpu0/tsg "$render"
 for path do
   test -c "$path" && test "$(realpath -e -- "$path")" = "$path" &&
     test "$(stat -c '%u' -- "$path")" = 0 || fail GPU_DEVICE_CHANGED
-  expected=misc
-  if [ "$path" != /dev/nvmap ]; then expected=nvidia-gpu-v2; fi
+  case "$path" in /dev/nvmap) expected=misc ;; "$render") expected=drm ;; *) expected=nvidia-gpu-v2 ;; esac
   properties=$(udevadm info --query=property --name="$path") || fail GPU_DEVICE_CHANGED
   printf '%s\n' "$properties" | grep -Fxq "DEVNAME=$path" || fail GPU_DEVICE_CHANGED
   printf '%s\n' "$properties" | grep -Fxq "SUBSYSTEM=$expected" || fail GPU_DEVICE_CHANGED
+  if [ "$path" = "$render" ]; then
+    printf '%s\n' "$properties" | grep -Fxq "DEVTYPE=drm_minor" &&
+      printf '%s\n' "$properties" | grep -Fxq "ID_PATH=$render_id" || fail GPU_RENDER_IDENTITY_CHANGED
+  fi
 done
 . "$source/tools/linux/personal-gpu-policy.sh"
 if [ "$action" = restore ]; then
@@ -73,7 +78,7 @@ if [ "$action" = restore ]; then
 const fs=require("node:fs");
 try {
   const proof=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-  if(proof.version!==2||JSON.stringify(proof.devices)!==JSON.stringify(process.argv.slice(2))) process.exit(1);
+  if(proof.version!==3||JSON.stringify(proof.devices)!==JSON.stringify(process.argv.slice(2))) process.exit(1);
 } catch { process.exit(1); }
 ' "$evidence/proof.json" "$@" || fail GPU_RESTORE_LAYOUT_MISMATCH
   withdraw_nx_gpu "$evidence" "$proof" "$rules" "$worker" "$@" || fail GPU_ACL_RESTORE_HOLD
@@ -90,12 +95,16 @@ mkdir -m 0700 -- "$evidence"
 getfacl --absolute-names -- "$@" > "$evidence/before.acl"
   "$runtime" -e '
 const fs=require("node:fs"),sha=p=>require("node:crypto").createHash("sha256").update(fs.readFileSync(p)).digest("hex");
-const evidence={version:2,machineSha256:sha("/etc/machine-id"),model:"qwen3.5:2b-q4_K_M",devices:process.argv.slice(1),
+const evidence={version:3,machineSha256:sha("/etc/machine-id"),model:"qwen3.5:2b-q4_K_M",devices:process.argv.slice(1),
  assetSha256:sha("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/2b-q4_K_M"),
  engineSha256:sha("/usr/local/bin/ollama"),cudaSha256:sha("/usr/local/lib/ollama/cuda_jetpack6/libggml-cuda.so")};
 process.stdout.write(JSON.stringify(evidence)+"\n");
 ' "$@" > "$evidence/proof.json"
   for path do
+    if [ "$path" = "$render" ]; then
+      printf 'ACTION=="add|change", SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", ENV{ID_PATH}=="%s", ENV{DEVNAME}=="%s", RUN+="/usr/bin/setfacl -n -m u:%s:rw %s"\n' "$render_id" "$render" "$worker" "$render"
+      continue
+    fi
     expected=misc
     if [ "$path" != /dev/nvmap ]; then expected=nvidia-gpu-v2; fi
     printf 'ACTION=="add|change", SUBSYSTEM=="%s", ENV{DEVNAME}=="%s", RUN+="/usr/bin/setfacl -n -m u:%s:rw %s"\n' "$expected" "$path" "$worker" "$path"
@@ -136,6 +145,8 @@ REQUEST
 then
   :
 else
+  worker_code=$?
+  printf 'ACM_GPU_WORKER_EXIT=%d\n' "$worker_code" >&2
   fail GPU_TRIAL_WORKER_FAILED
 fi
 python3 -I -B -c '
@@ -144,14 +155,23 @@ status=sys.stdin.readline().strip()
 header=sys.stdin.readline()
 if status!="HTTP/1.1 200 OK" or header.strip():sys.exit(1)
 final=None
+content=False
 for line in sys.stdin:
   if final is not None or len(line)>65536:sys.exit(1)
   frame=json.loads(line)
-  if frame.get("done") is True:final=frame
-if not final or final.get("model")!="qwen3.5:2b-q4_K_M" or not 0<final.get("eval_count",0)<=24:sys.exit(1)
+  if "acm_sample" in frame: continue
+  if frame.get("model")!="qwen3.5:2b-q4_K_M" or type(frame.get("done")) is not bool:sys.exit(1)
+  if frame["done"]:final=frame
+  part=frame.get("message",{}).get("content","")
+  if not isinstance(part,str):sys.exit(1)
+  content=content or bool(part.strip())
+if not content or not final or type(final.get("eval_count")) is not int or not 0<final["eval_count"]<=24:sys.exit(1)
 gpu=final.get("acm_gpu",{})
-if not (gpu.get("engineGroupExited") and gpu.get("emptyBeforeStop") and gpu.get("offloadedLayers",0)>0 and
-        gpu.get("maxSizeVram",0)>0 and gpu.get("context")==4096 and gpu.get("minAvailableKiB",0)>=6291456):sys.exit(1)
+fields=("offloadedLayers","totalLayers","maxSizeVram","samples","minAvailableKiB","availableBeforeKiB","availableAfterKiB")
+if not (gpu.get("engineGroupExited") is True and gpu.get("emptyBeforeStop") is True and
+        all(type(gpu.get(k)) is int and gpu[k]>0 for k in fields) and gpu["offloadedLayers"]<=gpu["totalLayers"] and
+        gpu.get("context")==4096 and gpu["minAvailableKiB"]>=6291456 and gpu["availableBeforeKiB"]>=8388608 and
+        gpu["availableAfterKiB"]>=max(6291456,gpu["availableBeforeKiB"]-1048576)):sys.exit(1)
 print(json.dumps({"processor":"gpu","tokens":final["eval_count"],"gpu":gpu},separators=(",",":")))
 ' < "$evidence/trial-stream.txt" > "$evidence/trial.json" || fail GPU_TRIAL_NOT_QUALIFIED
 idle || fail GPU_CLEARANCE_NOT_CONFIRMED
