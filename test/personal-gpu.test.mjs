@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {mkdir, readFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
@@ -86,6 +86,39 @@ test('resident GPU requires qualified identity, immutable proof and current devi
   const output=execFileSync(python,['-I','-B','-c',fixture,worker],{encoding:'utf8',timeout:10000});
   assert.equal(output.trim(),'NX_GPU_PROOF_BOUND');
 });
+
+test('GPU restore rejects older or mismatched device lists before withdrawing ACLs',
+  {skip:process.platform!=='linux'},async t=>{
+    const area=await createWorkspaceFixture('jcm-gpu-restore-layout-',['proof.json']);
+    t.after(()=>area.clean());
+    const proof=await area.createFile('proof.json');
+    const source=await readFile(new URL('../tools/linux/qualify-nx-gpu.sh',import.meta.url),'utf8');
+    const start=source.indexOf('if [ "$action" = restore ]; then');
+    const end=source.indexOf('\nfi\n',start);
+    assert(start>=0&&end>start);
+    const script=String.raw`
+set -eu
+action=restore
+evidence=$1
+runtime=$2
+proof=unused rules=unused worker=unused
+set -- /dev/test-gpu-a /dev/test-gpu-b
+fail() { echo "$1" >&2; exit 1; }
+policy_matches() { test -f "$1"; }
+withdraw_nx_gpu() { :; }
+`+source.slice(start,end+4);
+    for(const [record,status] of [
+      [{version:1},1],
+      [{version:2,devices:['/dev/test-gpu-a']},1],
+      [{version:2,devices:['/dev/test-gpu-a','/dev/test-gpu-b']},0]
+    ]){
+      await writeFile(proof,JSON.stringify(record));
+      const result=spawnSync('/bin/sh',['-c',script,'fixture',area.root,process.execPath],{encoding:'utf8',timeout:10000});
+      assert.equal(result.status,status,result.stderr);
+      assert.equal(result.stdout.trim(),status?'':'ACM_NX_PERSONAL_GPU_DISABLED');
+      assert.equal(result.stderr.trim(),status?'GPU_RESTORE_LAYOUT_MISMATCH':'');
+    }
+  });
 
 test('GPU entitlement revocation resumes after rules retire and one ACL removal fails',
   {skip:process.platform!=='linux'},async t=>{

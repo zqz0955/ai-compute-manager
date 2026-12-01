@@ -67,6 +67,15 @@ for path do
 done
 . "$source/tools/linux/personal-gpu-policy.sh"
 if [ "$action" = restore ]; then
+  # 撤權必須使用建立該回條的裝置清單，避免舊交易殘留具名 ACL。
+  policy_matches "$evidence/proof.json" "$evidence/proof.json" || fail GPU_RESTORE_LAYOUT_MISMATCH
+  "$runtime" -e '
+const fs=require("node:fs");
+try {
+  const proof=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+  if(proof.version!==2||JSON.stringify(proof.devices)!==JSON.stringify(process.argv.slice(2))) process.exit(1);
+} catch { process.exit(1); }
+' "$evidence/proof.json" "$@" || fail GPU_RESTORE_LAYOUT_MISMATCH
   withdraw_nx_gpu "$evidence" "$proof" "$rules" "$worker" "$@" || fail GPU_ACL_RESTORE_HOLD
   printf 'ACM_NX_PERSONAL_GPU_DISABLED\n'
   exit 0
