@@ -244,9 +244,13 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       const size=Number.isSafeInteger(model.size)&&model.size>0?model.size:null;
       const target=library&&model.installable&&size&&!model.name.includes('/')&&size<=library.list().limits.maxModelBytes?
         targets([device],size)[0]:null;
-      const modelName=target?'private/'+model.name:model.name;
-      const existing=device.models.find(row=>row.name.toLowerCase()===modelName.toLowerCase());
-      const installed=Boolean(existing&&existing.digest===model.digest&&existing.size===size);
+      const shared=device.models.find(row=>row.name.toLowerCase()===model.name.toLowerCase());
+      const managed=device.models.find(row=>row.name.toLowerCase()==='private/'+model.name.toLowerCase());
+      const matches=row=>Boolean(row&&row.digest===model.digest&&row.size===size);
+      const sharedInstalled=matches(shared),privateInstalled=matches(managed);
+      const existing=target?managed:shared;
+      const installed=sharedInstalled||privateInstalled;
+      const targetInstalled=target?privateInstalled:sharedInstalled;
       const sampledAt=device.status==='ONLINE'&&Number.isSafeInteger(device.sampledAt)&&
         device.sampledAt<=Date.now()&&Date.now()-device.sampledAt<=15000?device.sampledAt:null;
       const availableKiB=sampledAt===null?null:device.metrics?.availableKiB??null;
@@ -257,15 +261,15 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       const reasons=[];
       if(!model.installable||!size||!model.digest) reasons.push('模型來源、格式或內容尚待核對。');
       if(model.minimumVersion) reasons.push('請在設備維護時核對 Ollama 版本是否符合最低要求。');
-      if(existing&&!installed) reasons.push('同名模型內容不同，保留目前模型。');
+      if(existing&&!targetInstalled) reasons.push('同名模型內容不同，保留目前模型。');
       if(!requiredRamKiB||availableKiB===null||availableKiB<requiredRamKiB) reasons.push('可用 RAM 不足或未知。');
-      if(!installed&&(!requiredDiskKiB||diskKiB===null||diskKiB<requiredDiskKiB)) reasons.push('模型庫所在磁區空間不足或未知。');
-      if(target&&target.quotaRemainingBytes<size&&!installed) reasons.push('設備私人模型庫額度不足。');
+      if(!targetInstalled&&(!requiredDiskKiB||diskKiB===null||diskKiB<requiredDiskKiB)) reasons.push('模型庫所在磁區空間不足或未知。');
+      if(target&&target.quotaRemainingBytes<size&&!targetInstalled) reasons.push('設備私人模型庫額度不足。');
       recheck();
       return json(200,{device:device.id,model:model.name,digest:model.digest??null,size,installed,license:model.license,
         minimumVersion:model.minimumVersion??null,sampledAt,availableKiB,requiredRamKiB,diskKiB,requiredDiskKiB,reasons,
         writeStatus:target?'PRIVATE_LIBRARY':'DEVICE_MAINTENANCE_REQUIRED',
-        ...(target?{quotaRemainingBytes:target.quotaRemainingBytes}:{} )});
+        ...(target?{quotaRemainingBytes:target.quotaRemainingBytes,sharedInstalled,privateInstalled}:{} )});
     }
     if(path==='/acm/v2/threads'){
       if(req.method==='POST'){

@@ -58,36 +58,38 @@ set -- /dev/nvmap /dev/nvhost-ctrl-gpu /dev/nvhost-as-gpu /dev/nvhost-gpu /dev/n
 for path do
   test -c "$path" && test ! -L "$path" && test "$(stat -c '%u' -- "$path")" = 0 || fail GPU_DEVICE_CHANGED
 done
+. "$source/tools/linux/personal-gpu-policy.sh"
 if [ "$action" = restore ]; then
-  test "$(stat -c '%u:%a' -- "$evidence")" = 0:700 &&
-    test ! -L "$evidence" && test -f "$evidence/qualified" || fail GPU_RESTORE_RECEIPT_MISSING
-  cmp -s -- "$evidence/proof.json" "$proof" && cmp -s -- "$evidence/udev.rules" "$rules" || fail GPU_POLICY_CHANGED
-  # 跨重啟時裝置 inode 與其他工具管理的 ACL 可能變更，只撤銷本產品的具名權限。
-  mv -T -- "$proof" "$evidence/retired-proof.json"
-  mv -T -- "$rules" "$evidence/retired-udev.rules"
-  udevadm control --reload-rules
-  for path do setfacl -n -x "u:$worker" -- "$path"; done
+  withdraw_nx_gpu "$evidence" "$proof" "$rules" "$worker" "$@" || fail GPU_ACL_RESTORE_HOLD
   printf 'ACM_NX_PERSONAL_GPU_DISABLED\n'
   exit 0
 fi
 test ! -e "$evidence" && test ! -L "$evidence" && test ! -e "$proof" && test ! -L "$proof" &&
   test ! -e "$rules" && test ! -L "$rules" || fail GPU_POLICY_ALREADY_PRESENT
-mkdir -m 0700 -- "$evidence"
 for path do
-  getfacl -cp -- "$path" | grep -q "^user:$worker:" && fail GPU_ACL_ALREADY_PRESENT
+  acl=$(getfacl -cp -- "$path") || fail GPU_ACL_READ_FAILED
+  if printf '%s\n' "$acl" | grep -q "^user:$worker:"; then fail GPU_ACL_ALREADY_PRESENT; fi
 done
+mkdir -m 0700 -- "$evidence"
 getfacl --absolute-names -- "$@" > "$evidence/before.acl"
-stat -c '%n %d:%i:%t:%T' -- "$@" > "$evidence/devices.txt"
+  "$runtime" -e '
+const fs=require("node:fs"),sha=p=>require("node:crypto").createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+const evidence={version:1,machineSha256:sha("/etc/machine-id"),model:"qwen3.5:2b-q4_K_M",
+ assetSha256:sha("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/2b-q4_K_M"),
+ engineSha256:sha("/usr/local/bin/ollama"),cudaSha256:sha("/usr/local/lib/ollama/cuda_jetpack6/libggml-cuda.so")};
+process.stdout.write(JSON.stringify(evidence)+"\n");
+' > "$evidence/proof.json"
+  for path do
+    printf 'ACTION=="add|change", KERNEL=="%s", RUN+="/usr/bin/setfacl -n -m u:%s:rw %s"\n' "${path##*/}" "$worker" "$path"
+  done > "$evidence/udev.rules"
+# 準備紀錄落盤後才授權。即使遭強制終止，也能從同一紀錄接續撤回。
+touch "$evidence/prepared"
+sync -f "$evidence"
 revert() {
   code=$?
   trap - EXIT HUP INT TERM
   if [ "$code" -ne 0 ] || [ "$action" = trial ]; then
-    stat -c '%n %d:%i:%t:%T' -- "$@" | cmp -s - "$evidence/devices.txt" || fail GPU_ACL_IDENTITY_CHANGED
-    setfacl --restore="$evidence/before.acl" || fail GPU_ACL_RESTORE_FAILED
-    if test -f "$evidence/wrote-proof"; then mv -T -- "$proof" "$evidence/failed-proof.json"; fi
-    if test -f "$evidence/wrote-rules"; then
-      mv -T -- "$rules" "$evidence/failed-udev.rules"; udevadm control --reload-rules
-    fi
+    withdraw_nx_gpu "$evidence" "$proof" "$rules" "$worker" "$@" || fail GPU_ACL_RESTORE_HOLD
   fi
   exit "$code"
 }
@@ -119,22 +121,13 @@ print(json.dumps({"processor":"gpu","tokens":final["eval_count"],"gpu":gpu},sepa
 ' < "$evidence/trial-stream.txt" > "$evidence/trial.json" || fail GPU_TRIAL_NOT_QUALIFIED
 idle || fail GPU_CLEARANCE_NOT_CONFIRMED
 if [ "$action" = enable ]; then
-  "$runtime" -e '
-const fs=require("node:fs"),sha=p=>require("node:crypto").createHash("sha256").update(fs.readFileSync(p)).digest("hex");
-const evidence={version:1,machineSha256:sha("/etc/machine-id"),model:"qwen3.5:2b-q4_K_M",
- assetSha256:sha("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/2b-q4_K_M"),
- engineSha256:sha("/usr/local/bin/ollama"),cudaSha256:sha("/usr/local/lib/ollama/cuda_jetpack6/libggml-cuda.so")};
-process.stdout.write(JSON.stringify(evidence)+"\n");
-' > "$evidence/proof.json"
-  for path do
-    printf 'ACTION=="add|change", KERNEL=="%s", RUN+="/usr/bin/setfacl -n -m u:%s:rw %s"\n' "${path##*/}" "$worker" "$path"
-  done > "$evidence/udev.rules"
-  install -m 0644 -- "$evidence/proof.json" "$proof"
-  touch "$evidence/wrote-proof"
-  install -m 0644 -- "$evidence/udev.rules" "$rules"
-  touch "$evidence/wrote-rules"
-  (cd /; runuser -u "$worker" -- timeout 12 python3 -I -B -c "$script" check resident) || fail GPU_ADMISSION_CHECK_FAILED
+  publish_nx_gpu_policy "$evidence/udev.rules" "$rules" || fail GPU_RULE_PUBLICATION_FAILED
   udevadm control --reload-rules
+  sync -f "$rules"
+  publish_nx_gpu_policy "$evidence/proof.json" "$proof" || fail GPU_PROOF_PUBLICATION_FAILED
+  (cd /; runuser -u "$worker" -- timeout 12 python3 -I -B -c "$script" check resident) || fail GPU_ADMISSION_CHECK_FAILED
+  sync -f "$proof"
   touch "$evidence/qualified"
+  sync -f "$evidence"
 fi
 cat "$evidence/trial.json"

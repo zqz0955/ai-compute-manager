@@ -89,12 +89,14 @@ export function createModelCatalog({el,node,post,deviceOptions,gib,planDownload}
       const capacity=(label,available,required)=>label+' '+gib(available===null?null:available*1024)+' 可用 / '+
         gib(required===null?null:required*1024)+' 估計需求';
       const privateTarget=data.writeStatus==='PRIVATE_LIBRARY';
-      plan.replaceChildren(node('p',data.device+' / '+data.model+' · '+(data.installed?'已安裝，摘要相符':privateTarget?'可核對私人安裝':'待設備維護確認')),
+      const installed=privateTarget?(data.privateInstalled?'私人副本已安裝，摘要相符':
+        data.sharedInstalled?'共用模型已安裝，仍可核對私人副本':'可核對私人安裝'):data.installed?'已安裝，摘要相符':'待設備維護確認';
+      plan.replaceChildren(node('p',data.device+' / '+data.model+' · '+installed),
         node('p',capacity('RAM',data.availableKiB,data.requiredRamKiB)+' · '+capacity('模型磁區',data.diskKiB,data.requiredDiskKiB)),
         node('p','RAM 採樣時間 '+(data.sampledAt===null?'未知':new Date(data.sampledAt).toLocaleTimeString()),'muted'),
         node('p','授權 '+(data.license??'未知')+(data.minimumVersion?' · Ollama 最低版本 '+data.minimumVersion:'')+(data.digest?' · SHA-256 '+data.digest:'')),
         ...data.reasons.map(reason=>node('p',reason,'muted')));
-      if(privateTarget&&!data.installed){
+      if(privateTarget&&!data.privateInstalled){
         plan.append(node('p','設備額度剩餘 '+gib(data.quotaRemainingBytes),'muted'));
         const button=node('button','核對私人下載');button.type='button';
         button.onclick=()=>void planDownload(data.model,data.device);
