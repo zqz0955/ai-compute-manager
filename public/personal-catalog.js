@@ -100,7 +100,7 @@ export function createModelCatalog({el,node,post,deviceOptions,gib,planDownload}
         node('p','RAM 採樣時間 '+(data.sampledAt===null?'未知':new Date(data.sampledAt).toLocaleTimeString()),'muted'),
         node('p','授權 '+(data.license??'未知')+(data.minimumVersion?' · Ollama 最低版本 '+data.minimumVersion:'')+(data.digest?' · SHA-256 '+data.digest:'')),
         ...data.reasons.map(reason=>node('p',reason,'muted')));
-      if(unavailable) plan.append(node('p',modelLibraryProblem(data.libraryIssue)));
+      if(data.libraryIssue) plan.append(node('p',modelLibraryProblem(data.libraryIssue)));
       if(privateTarget&&!data.privateInstalled){
         plan.append(node('p','設備額度剩餘 '+gib(data.quotaRemainingBytes),'muted'));
         const button=node('button','核對私人下載');button.type='button';

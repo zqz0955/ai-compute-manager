@@ -113,7 +113,8 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
       };
       const store=openPersonalStore(dataDir);
       personal=createPersonalApi({store,backend,keys:createPersonalKeys(tokenRegistry,store),library,
-        libraryConfigured:!!options.modelLibrary,libraryIssue,requestStop:requestStop?()=>requestStop(close):undefined});
+        libraryConfigured:!!options.modelLibrary,libraryIssue,libraryLimits:options.modelLibraryCapacity,
+        requestStop:requestStop?()=>requestStop(close):undefined});
     }
     recordStorageReady();
     server=createHttpApp({controller,mode,tokens,verifyRegistry,telemetry,legacy,audit,personal,privateWorkspaceOrigin:options.privateWorkspaceOrigin,

@@ -14,7 +14,7 @@ RC6 新增從 Ollama 官方 Registry 下載與驗證完整模型。工作區擁�
 
 `node tools/rc.mjs model-library <安裝目錄> off` 可停用介面，模型檔案留在原目錄。私人模型庫獨立管理備份。工作區冷備份的還原槽預設脫離原模型庫，避免共用同一寫入鎖。若服務非正常退出，可在確認舊程序已離開後執行 `node tools/model-library.mjs recover <私有模型庫目錄> <全新證據目錄>`。原鎖紀錄會先封存。
 
-已設定的模型庫若無法開啟，容量預檢會顯示與模型庫相同的原因。設備上已安裝的模型仍可辨識。修復目錄、權限或鎖定問題後，再重新執行預檢。
+已設定的模型庫若無法開啟，容量預檢會顯示與模型庫相同的原因。設備上已安裝的模型仍可辨識，共用模型照常核對設備磁區。修復目錄、權限或鎖定問題後，正常重啟個人服務，再重新執行預檢。
 
 ## English
 
@@ -22,4 +22,4 @@ Stop the personal service and run `node tools/rc.mjs model-library <installation
 
 A device verifies each layer and probes Ollama before the model is offered to Chat and the API. Its API ID is `<device>/private/<name:tag>`. Each job starts a private loopback engine, loads the model on demand and confirms unloading on exit. Removing the device copy leaves the controller's downloaded copy available for reinstall. If a transfer fails, retry from that verified controller copy. The offline CLI can still export to a new independent store. Workbench backups and the two model store layers are managed separately.
 
-If the configured library cannot start, its capacity check reports the same startup reason as the library page. Device inventory still identifies installed models. Correct the reported problem and repeat the capacity check before starting a download.
+If the configured library cannot start, its capacity check reports the same startup reason as the library page. Device inventory still identifies installed models. Shared models retain their device disk check. Correct the reported problem, restart the personal service normally and repeat the capacity check before starting a download.

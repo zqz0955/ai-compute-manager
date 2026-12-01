@@ -107,7 +107,7 @@ function New-AcmBackupPath {
 }
 
 if ($Action -eq 'Menu') {
-    Write-Host '1. 建立備份   2. 還原備份   3. 升級   4. 切回既有安裝   5. 簽發 API 憑證   6. 開啟私人 SSH 轉送   7. 更新程式（保留憑證）   8. 以舊版程式還原備份'
+    Write-Host '1. 建立備份   2. 還原備份   3. 升級   4. 備份目前資料並還原舊槽   5. 簽發 API 憑證   6. 開啟私人 SSH 轉送   7. 更新程式（保留憑證）   8. 以舊版程式還原備份'
     switch (Read-Host '選擇操作') {
         '1' { $Action='Backup' }
         '2' { $Action='Restore'; $Backup=Read-Host '備份資料夾完整路徑' }
@@ -180,12 +180,27 @@ try {
             Write-Host ('程式已更新，沿用此資料槽與工作區憑證。冷備份 '+$Backup)
         }
         'Rollback' {
+            if ($Slot -ieq $current.name) { throw '請選擇先前的資料槽。' }
+            Confirm-AcmCode $current.code
             Confirm-AcmOffline $current
             $previous=Read-AcmSlot $Slot
             Confirm-AcmCode $previous.code
-            $null=Invoke-AcmRc $previous.code @('doctor',$previous.install)
-            Set-AcmActive $previous
-            Write-Host ('已切換到既有候選安裝 ' + $previous.name)
+            Confirm-AcmOffline $previous
+            if (!$Backup) { $Backup=New-AcmBackupPath }
+            $null=Invoke-AcmRc $current.code @('backup',$current.install,$Backup)
+            if ((Invoke-AcmRc $current.code @('rollback-check',$current.install,$Backup)).status -cne 'IDENTICAL_SNAPSHOT') {
+                throw '目前資料與冷備份不同，已停止切換。'
+            }
+            # 從舊資料建立新槽，避免重新啟用在升級後已撤銷的憑證。
+            $snapshot=New-AcmBackupPath
+            $null=Invoke-AcmRc $previous.code @('backup',$previous.install,$snapshot)
+            $next=New-AcmSlot $previous.code
+            $restored=Invoke-AcmRc $previous.code @('restore',$snapshot,$next.install)
+            if ($restored.status -cne 'RESTORED_OFFLINE' -or $restored.activeTokens -cne 0) {
+                throw '還原槽的憑證退休狀態待核對，已停止切換。'
+            }
+            Complete-AcmSlot $next
+            Write-Host ('已還原至 ' + $next.name + '，已簽發新工作區憑證。升級後的資料保存在 ' + $current.name + ' 和 ' + $Backup)
         }
         'ApiKey' {
             Confirm-AcmCode $current.code

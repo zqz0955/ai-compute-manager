@@ -30,7 +30,7 @@ const emptyBackend={
   generate:async()=>{throw fail('PERSONAL_SITE_UNAVAILABLE');}
 };
 
-export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,catalog=createCatalog(),library,libraryConfigured=false,libraryIssue}){
+export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,catalog=createCatalog(),library,libraryConfigured=false,libraryIssue,libraryLimits=modelLibraryLimits}){
   const active=new Map();
   const limit=backend.maxParallel??1;
   let stopping=false;
@@ -75,7 +75,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(path==='/acm/v2/model-library'){
       if(req.method==='GET'){
         get('personal:read');
-        const state=library?.list()??{enabled:false,configured:libraryConfigured,reason:libraryIssue??null,limits:modelLibraryLimits,jobs:[]};
+        const state=library?.list()??{enabled:false,configured:libraryConfigured,reason:libraryIssue??null,limits:libraryLimits,jobs:[]};
         const nodes=await backend.devices();
         const devices=nodes.filter(node=>node.privateModels).map(node=>({
           id:node.id,label:node.label,status:node.status,availableKiB:node.metrics?.availableKiB??null,...node.privateModels,
@@ -244,9 +244,11 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       const device=(await backend.devices()).find(row=>row.id===body.device);
       if(!device) throw fail('NOT_FOUND');
       const size=Number.isSafeInteger(model.size)&&model.size>0?model.size:null;
-      const unavailable=libraryConfigured&&!library;
-      const target=library&&model.installable&&size&&!model.name.includes('/')&&size<=library.list().limits.maxModelBytes?
-        targets([device],size)[0]:null;
+      const libraryFailed=libraryConfigured&&!library;
+      const privateEligible=device.privateModels&&model.installable&&size&&!model.name.includes('/')&&
+        size<=(library?.list().limits??libraryLimits).maxModelBytes;
+      const unavailable=libraryFailed&&privateEligible;
+      const target=library&&privateEligible?targets([device],size)[0]:null;
       const shared=device.models.find(row=>row.name.toLowerCase()===model.name.toLowerCase());
       const managed=device.models.find(row=>row.name.toLowerCase()==='private/'+model.name.toLowerCase());
       const matches=row=>Boolean(row&&row.digest===model.digest&&row.size===size);
@@ -272,8 +274,9 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       return json(200,{device:device.id,model:model.name,digest:model.digest??null,size,installed,license:model.license,
         minimumVersion:model.minimumVersion??null,sampledAt,availableKiB,requiredRamKiB,diskKiB,requiredDiskKiB,reasons,
         writeStatus:unavailable?'PRIVATE_LIBRARY_UNAVAILABLE':target?'PRIVATE_LIBRARY':'DEVICE_MAINTENANCE_REQUIRED',
-        ...(unavailable?{libraryIssue:libraryIssue??'VALIDATION_FAILED',sharedInstalled,privateInstalled}:{}),
-        ...(target?{quotaRemainingBytes:target.quotaRemainingBytes,sharedInstalled,privateInstalled}:{} )});
+        ...(libraryFailed?{libraryIssue:libraryIssue??'VALIDATION_FAILED'}:{}),
+        ...(target||unavailable?{sharedInstalled,privateInstalled}:{}),
+        ...(target?{quotaRemainingBytes:target.quotaRemainingBytes}:{})});
     }
     if(path==='/acm/v2/threads'){
       if(req.method==='POST'){

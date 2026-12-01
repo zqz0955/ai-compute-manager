@@ -94,6 +94,7 @@ test('device worker publishes only verified weights, detects drift and retains c
 test('容量預檢與模型庫回報相同啟動錯誤，保留設備上的既有模型',async()=>{
   const model={name:'fixture:tiny',digest:'e'.repeat(64),size:4096,installable:true};
   const device={id:'worker',status:'ONLINE',sampledAt:Date.now(),metrics:{availableKiB:8000000},
+    privateModels:{freeBytes:2**30,reserveBytes:0,quotaBytes:2**30,allocatedBytes:0,memoryFloorKiB:1024},
     models:[{...model,name:'private/'+model.name}]};
   const backend={devices:async()=>[device],modelDisk(){throw Error('SHARED_DISK_IS_NOT_THE_PRIVATE_TARGET');}};
   for(const reason of ['LOCKED','PATH_OVERLAP','MISSING','PERMISSIONS','VALIDATION_FAILED']){
@@ -109,6 +110,26 @@ test('容量預檢與模型庫回報相同啟動錯誤，保留設備上的既�
     assert.equal(plan.diskKiB,null);
     assert.equal(plan.requiredDiskKiB,null);
     assert.equal(plan.availableKiB,device.metrics.availableKiB);
+  }
+});
+
+test('私人模型庫停用期間，共用模型預檢保留磁區及同名模型差異',async()=>{
+  for(const [name,provisioned,maxModelBytes] of [['hf.co/org/model:q4',true,16384],['demo:tiny',false,16384],['demo:tiny',true,1024]]){
+    const model={name,digest:'e'.repeat(64),size:4096,installable:true};
+    const device={id:'worker',status:'ONLINE',sampledAt:Date.now(),metrics:{availableKiB:8000000},
+      privateModels:provisioned?{freeBytes:2**30,reserveBytes:0,quotaBytes:2**30,allocatedBytes:0,memoryFloorKiB:1024}:null,
+      models:[{...model,digest:'c'.repeat(64)}]};
+    const backend={devices:async()=>[device],modelDisk:async()=>12345678};
+    const api=createPersonalApi({backend,libraryConfigured:true,libraryIssue:'LOCKED',libraryLimits:{maxModelBytes},
+      catalog:{resolve:async()=>model},store:{}});
+    const plan=await api.handle({req:{method:'POST'},path:'/acm/v2/model-catalog/preflight',requireScope(){},requireMethod(){},recheck(){},
+      readBody:async()=>({device:'worker',model:name,...(name.startsWith('hf.co/')?{revision:'a'.repeat(40)}:{})}),json:(_status,data)=>data});
+    assert.equal(plan.writeStatus,'DEVICE_MAINTENANCE_REQUIRED');
+    assert.equal(plan.libraryIssue,'LOCKED');
+    assert.equal(plan.diskKiB,12345678);
+    assert.ok(plan.requiredDiskKiB>0);
+    assert.equal(plan.installed,false);
+    assert.ok(plan.reasons.includes('同名模型內容不同，保留目前模型。'));
   }
 });
 
