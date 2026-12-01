@@ -120,7 +120,7 @@ function selectedModels(){
   for(const item of available) for(const row of item.models.filter(model=>model.eligible)){
     const prior=models.get(row.name);
     models.set(row.name,prior?{...prior,maxContext:Math.max(row.maxContext,prior.maxContext),
-      maxOutput:Math.max(row.maxOutput,prior.maxOutput),gpu:row.gpu?.available?row.gpu:prior.gpu}:row);
+      maxOutput:Math.max(row.maxOutput,prior.maxOutput),gpu:row.gpu?.available?row.gpu:prior.gpu??row.gpu}:row);
   }
   return [...models.values()];
 }

@@ -296,7 +296,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
         if(choices.length>1) data.push({id:'auto/'+name,object:'model',created:0,owned_by:'acm-personal-ollama',
           acm_context:Math.max(...choices.map(row=>row.acm_context)),
           acm_max_output:Math.max(...choices.map(row=>row.acm_max_output)),
-          acm_gpu:choices.find(row=>row.acm_gpu?.available)?.acm_gpu??null});
+          acm_gpu:(choices.find(row=>row.acm_gpu?.available)??choices.find(row=>row.acm_gpu))?.acm_gpu??null});
       recheck();
       keys?.record(token);
       return json(200,{object:'list',data,acm_limits:{

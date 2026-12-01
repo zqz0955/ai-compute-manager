@@ -111,6 +111,10 @@ BindReadOnlyPaths=-/sys/kernel/debug/nvmap/pagepool/page_pool_available_pages:/r
 
 For a controller running on the GPU node, an administrator can add the two lines above to a service-specific systemd drop-in, reload systemd and restart ACM during maintenance. ACM reads the idle page count inside its existing service namespace. It checks the local machine identity and read-only mount before placement and dispatch. A potential increase above 896 MiB would leave less than 128 MiB of the original 1 GiB cleanup allowance for other allocations, so GPU dispatch is declined. Auto selects an eligible CPU. An unavailable counter leaves CPU usable. Remove the drop-in and reload and restart the service to revert.
 
+Auto 選定 GPU 後，若容量在引擎啟動前改變，該筆工作會以頁池原因結束。重新送出即可依當時容量選擇設備，或直接指定 CPU。
+
+If capacity changes after Auto selects a GPU, the final check stops the job before engine startup and reports the pool reason. Submit it again for a fresh placement, or select CPU.
+
 ### 私人 HTTPS
 
 手機可使用私人網路上的反向代理服務。反向代理只綁定該私人網路的位址，將外部 Host 原樣轉給本機 ACM 的 8793，停用自動 HTTP 導向監聽。為手機安裝信任的私人 CA，並以 `node tools/rc.mjs private-origin <安裝目錄> https://<私人主機名>:<埠>` 設定唯一來源。確認其他介面無法連到該代理埠，並獨立測試手機瀏覽器與 API 串流。

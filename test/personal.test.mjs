@@ -106,15 +106,18 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   });
   const store=openPersonalStore(fixture.root);
   const calls=[];
-  let paired=false;
+  let paired=false,nanoFirst=false,gpuReason=null;
   const backend={
     maxParallel:2,
     async modelDisk(){return 9*1024**2;},
     async devices(){
       const model={name:'demo:2b',eligible:true,maxContext:8192,maxOutput:1024};
-      const nx={id:'nx',label:'NX',status:'ONLINE',sampledAt:Date.now(),models:[{...model,gpu:{available:true,maxContext:4096,maxOutput:512}}]};
-      return paired?[nx,{id:'nano-a',status:'ONLINE',models:[{...model,maxContext:4096,maxOutput:512},
-        {...model,name:'org/demo:2b',maxContext:4096,maxOutput:512}]}]:[nx];
+      const gpu=gpuReason?{available:false,maxContext:null,maxOutput:null,reason:gpuReason}:{available:true,maxContext:4096,maxOutput:512};
+      const nx={id:'nx',label:'NX',status:'ONLINE',sampledAt:Date.now(),models:[{...model,gpu}]};
+      const nano={id:'nano-a',status:'ONLINE',models:[{...model,maxContext:4096,maxOutput:512},
+        {...model,name:'org/demo:2b',maxContext:4096,maxOutput:512}]};
+      if(!paired) return [nx];
+      return nanoFirst?[nano,nx]:[nx,nano];
     },
     async generate(job,delta){
       calls.push(job);
@@ -285,8 +288,24 @@ test('個人 API 限定核對權限，使用真實回覆契約，保存多輪工
   assert.ok(diagnostic.details.estimatedInputTokens>8192);
 
   paired=true;
-  assert.ok((await (await request('/v1/models')).json()).data.some(row=>row.id==='auto/demo:2b'));
   const chat='/v1/chat/completions';
+  for(const reason of ['GPU_POOL_COLD','GPU_POOL_UNKNOWN']){
+    gpuReason=reason;
+    for(const reversed of [false,true]){
+      nanoFirst=reversed;
+      const listed=(await (await request('/v1/models')).json()).data;
+      assert.deepEqual(listed.find(row=>row.id==='auto/demo:2b').acm_gpu,{available:false,maxContext:null,maxOutput:null,reason});
+      assert.equal(listed.find(row=>row.id==='nano-a/org/demo:2b').acm_gpu,null);
+      const input={model:'auto/demo:2b',messages:[{role:'user',content:'capacity'}]};
+      const declined=await request(chat,'w',{...input,processor:'gpu'});
+      assert.equal((await declined.json()).error.code,reason);
+      const automatic=await request(chat,'w',{...input,processor:'auto'});
+      assert.equal(automatic.headers.get('x-acm-processor'),'cpu');
+      assert.equal(automatic.status,200);
+      await automatic.arrayBuffer();
+    }
+  }
+  gpuReason=null;nanoFirst=false;
   const open=model=>request(chat,'w',{model,processor:'cpu',stream:true,messages:[{role:'user',content:'並行'}]});
   const nx=await open('nx/demo:2b');
   const nano=await open('auto/demo:2b');
