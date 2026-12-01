@@ -10,6 +10,7 @@ import {fail} from './api-error.mjs';
 import {generationFrames,jsonStream} from './personal-ollama-stream.mjs';
 import {hasKeys} from './inference-http.mjs';
 import {createPersonalReservations} from './personal-reservations.mjs';
+import {residentGpuPool} from './resident-gpu-pool.mjs';
 import {contexts,maximumOutput,memoryFloorKiB,modelAvailability,gpuAvailability,personalModelId} from './personal-limits.mjs';
 
 const sha=/^[0-9a-f]{64}$/;
@@ -302,7 +303,8 @@ export function openSshBackend(sitePath){
         if(models.status!=='fulfilled') return {...result,eligible:false,reason:'OLLAMA_OFFLINE',gpu:null};
         if(observeOnly||authority.status==='rejected') return {...result,eligible:false,reason:'LINUX_PERSONAL_CUTOVER_REQUIRED'};
         if(!node.gpu||model.name!==nxGpuModel) return result;
-        return {...result,gpu:gpuAvailability(result,sample.value,gpuAccess.status==='fulfilled')};
+        const pool=config.resident?residentGpuPool(node.machineSha256):undefined;
+        return {...result,gpu:gpuAvailability(result,sample.value,gpuAccess.status==='fulfilled',pool)};
       }).concat((library.value?.models??[]).map(model=>{
         const result=modelAvailability({...node,models:{[model.name]:model.digest}},model,sample.value);
         return authority.status==='rejected'?{...result,eligible:false,reason:'LINUX_PERSONAL_CUTOVER_REQUIRED'}:result;
@@ -356,9 +358,10 @@ export function openSshBackend(sitePath){
   }
 
   let latest,polling;
-  async function devices(){
+  async function devices({refreshGpu=false}={}){
     if(reservations?.hold()) return (latest?.rows??[]).map(row=>({...row,status:'STALE'}));
-    if(latest&&Date.now()-latest.at<5000) return latest.rows;
+    const refresh=refreshGpu&&config.resident&&config.nodes.get('nx')?.gpu;
+    if(!refresh&&latest&&Date.now()-latest.at<5000) return latest.rows;
     if(reservations?.count) return latest?.rows??[];
     polling??=Promise.all([...config.nodes.values()].map(observe)).then(rows=>{
       latest={at:Date.now(),rows};
@@ -414,6 +417,10 @@ export function openSshBackend(sitePath){
     const required=memoryFloorKiB(fresh.size,context,node.memoryKiB);
     await managedGate(node);
     signal?.throwIfAborted();
+    if(gpu&&config.resident){
+      const pool=residentGpuPool(node.machineSha256);
+      if(pool.reason) throw fail(pool.reason);
+    }
     const release=reservations.reserve({device,model,processor});
     let clean=false,firstTokenMs=null;
     const start=performance.now();

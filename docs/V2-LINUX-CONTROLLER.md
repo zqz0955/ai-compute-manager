@@ -98,6 +98,19 @@ Before loading a model, the Linux NX qualification trial queries the CUDA driver
 
 For the qualified NX configuration only, `trial` runs the pinned Qwen 2B model with temporary per-device ACLs while the controller is stopped. The JetPack 6 reference configuration verifies `nvmap` and the `nvidia-gpu-v2` nodes `ctrl`, `as`, `channel`, and `tsg`, plus the host1x DRM render node. The rule also matches its physical path and device type. `enable` additionally records a root-owned qualification and a narrow udev rule after successful offload and cleanup. Configure the matching resident site node with `gpu: true` after qualification. In a clean maintenance window, revoke the persistent integration with `restore` from the package that created the qualification record, using the original evidence directory. The device account and its ACL do not confer controlled GPU hard-memory isolation. [udev rules](https://www.freedesktop.org/software/systemd/man/latest/udev.html)
 
+#### 同機控制器的 GPU 頁池
+
+Jetson 的驅動會保留已卸載模型用過的閒置頁。管理員可在同機控制器的 `acm-controller.service` 專屬 drop-in 加入以下兩行，於正常維護時重新載入 systemd 並重啟 ACM。服務只能讀這一個計數。其他主機與 CPU 安裝可略過。
+
+```ini
+[Service]
+BindReadOnlyPaths=-/sys/kernel/debug/nvmap/pagepool/page_pool_available_pages:/run/acm-nvmap-idle-pages
+```
+
+設備清單與派送前檢查會核對本機身分、唯讀掛載來源、頁面大小與實際數量。若頁池可能再增加超過 896 MiB，Auto 會選可用的 CPU，指定 GPU 會收到 `GPU_POOL_COLD`。無法核對讀值時顯示 `GPU_POOL_UNKNOWN`。原本對實際可用記憶體、卸載和程序退出的檢查仍然生效。撤回此設定時移除該 drop-in，重新載入 systemd 並在維護時重啟 ACM。 [NVIDIA Jetson 頁池實作](https://gitlab.com/nvidia/nv-tegra/linux-nv-oot/-/blob/jetson_36.4.3/drivers/video/tegra/nvmap/nvmap_pp.c)
+
+For a controller running on the GPU node, an administrator can add the two lines above to a service-specific systemd drop-in, reload systemd and restart ACM during maintenance. ACM reads the idle page count inside its existing service namespace. It checks the local machine identity and read-only mount before placement and dispatch. A potential increase above 896 MiB would leave less than 128 MiB of the original 1 GiB cleanup allowance for other allocations, so GPU dispatch is declined. Auto selects an eligible CPU. An unavailable counter leaves CPU usable. Remove the drop-in and reload and restart the service to revert.
+
 ### 私人 HTTPS
 
 手機可使用私人網路上的反向代理服務。反向代理只綁定該私人網路的位址，將外部 Host 原樣轉給本機 ACM 的 8793，停用自動 HTTP 導向監聽。為手機安裝信任的私人 CA，並以 `node tools/rc.mjs private-origin <安裝目錄> https://<私人主機名>:<埠>` 設定唯一來源。確認其他介面無法連到該代理埠，並獨立測試手機瀏覽器與 API 串流。

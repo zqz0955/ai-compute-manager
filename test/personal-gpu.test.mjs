@@ -5,7 +5,41 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {generationFrames} from '../src/personal-ollama-stream.mjs';
+import {residentGpuPool} from '../src/resident-gpu-pool.mjs';
+import {gpuAvailability} from '../src/personal-limits.mjs';
+import {placePersonal} from '../src/personal-placement.mjs';
+import {digest} from '../tools/files.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
+
+test('resident GPU placement requires a local read-only idle counter and room for pool growth',()=>{
+  const id='pool-test-host\n',machine=digest(id);
+  const attribute='/nvmap/pagepool/page_pool_available_pages',mirror='/run/acm-nvmap-idle-pages';
+  const mount='31 25 0:7 '+attribute+' '+mirror+' ro,nosuid - debugfs debugfs rw';
+  const files={'/etc/machine-id':id,'/proc/self/mountinfo':mount,'/sys/module/nvmap/parameters/enable_page_pools':'Y',
+    '/sys/module/nvmap/parameters/pool_size':'500991',[mirror]:'291104'};
+  const probe=(patch={},identity=machine)=>residentGpuPool(identity,{read:path=>({...files,...patch})[path],pageSize:()=>4096});
+  assert.deepEqual(probe(),{growthKiB:839548,reason:null});
+  assert.equal(probe({[mirror]:'271615'}).reason,null);
+  const cold=probe({[mirror]:'271614'});
+  assert.equal(cold.reason,'GPU_POOL_COLD');
+  const row={name:'model',eligible:true,maxContext:8192,maxOutput:512};
+  const request={device:'nx',model:row.name,processor:'auto',inputTokens:80,active:[],limit:1,history:[],
+    devices:[{id:'nx',status:'ONLINE',models:[row]}]};
+  for(const pool of [cold,probe({'/proc/self/mountinfo':''})]){
+    row.gpu=gpuAvailability(row,{availableKiB:12*1024**2},true,pool);
+    assert.equal(placePersonal(request).processor,'cpu');
+    assert.throws(()=>placePersonal({...request,processor:'gpu'}),{code:pool.reason});
+  }
+  for(const invalid of [mount.replace(' ro,',' rw,'),mount.replace(attribute,'/other'),mount+'\n'+mount,
+    mount.replace(' - debugfs ',' - tmpfs ')]){
+    assert.equal(probe({'/proc/self/mountinfo':invalid}).reason,'GPU_POOL_UNKNOWN');
+  }
+  for(const idle of ['500992','-1','',undefined]) assert.equal(probe({[mirror]:idle}).reason,'GPU_POOL_UNKNOWN');
+  assert.equal(probe({},digest('remote-host')).reason,'GPU_POOL_UNKNOWN');
+  const rootFiles={...files,'/proc/self/mountinfo':'24 3 0:7 / /sys/kernel/debug rw - debugfs debugfs rw',
+    ['/sys/kernel/debug'+attribute]:'291104'};
+  assert.deepEqual(residentGpuPool(machine,{maintenance:true,read:key=>rootFiles[key],pageSize:()=>4096}),probe());
+});
 
 test('a GPU result requires offload and cleanup evidence for this request',()=>{
   const receipt={engineGroupExited:true,emptyBeforeStop:true,context:4096,

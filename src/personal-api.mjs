@@ -350,7 +350,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     const messages=thread?[{role:'user',content:body.content}]:submitted;
     const held=backend.hold?.();
     if(held) throw fail(held);
-    const devices=await backend.devices();
+    const devices=await backend.devices({refreshGpu:requestedProcessor!=='cpu'});
     if(stopping||thread&&[...active.values()].some(entry=>entry.activity.thread===thread)) throw fail('BUSY');
     recheck();
     const prior=thread?store.prior(thread):[],priorTurnCosts=[];

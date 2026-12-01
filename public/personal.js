@@ -35,6 +35,8 @@ const errorNames={
   OLLAMA_RESPONSE:'Ollama 回應需核對',
   GPU_OFFLOAD_UNVERIFIED:'GPU 資格或本次 offload 尚未確認。',
   GPU_ASSET_HOLD:'獨立 GPU 引擎或資產需核對。',
+  GPU_POOL_UNKNOWN:'無法讀取本機 GPU 的唯讀頁池計數，可選 CPU 或 Auto。',
+  GPU_POOL_COLD:'GPU 閒置頁不足，可選 CPU 或 Auto。',
   CAPACITY_UNKNOWN:'目前無法判定可用記憶體。',
   CAPACITY_UNAVAILABLE:'可用記憶體不足。可降低上下文或選擇較小的模型。',
   MODEL_CHAT_UNVERIFIED:'Ollama 尚未回報可用的文字聊天能力或模型上下文。',
@@ -237,6 +239,7 @@ function renderDevices(){
       row.append(node('small',[entry.eligible?(entry.gpu?.available?'CPU / GPU · 上下文 ':'CPU · 上下文 ')+entry.maxContext+' · 輸出 '+entry.maxOutput:
         stateText(entry.reason??'未開放'),gib(entry.size)].join(' · ')));
       if(entry.minimumKiB) row.append(node('small','目前至少需 '+gib(entry.minimumKiB*1024)+' 可用記憶體'));
+      if(entry.gpu?.reason?.startsWith('GPU_POOL_')) row.append(node('small',stateText(entry.gpu.reason)));
       if(entry.capacityEstimates?.length) row.append(node('small','CPU 容量估算 · '+entry.capacityEstimates
         .map(item=>item.context.toLocaleString()+' tokens '+gib(item.requiredKiB*1024)).join(' · ')));
       if(entry.details?.length) row.append(node('small',entry.details.join(' · ')));

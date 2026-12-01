@@ -85,6 +85,17 @@ try {
   printf 'ACM_NX_PERSONAL_GPU_DISABLED\n'
   exit 0
 fi
+# 在建立交易或暫時授予裝置權限前，以本機實際頁數估算最壞的快取增量。
+"$runtime" --input-type=module -e '
+import {readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {pathToFileURL} from "node:url";
+const {residentGpuPool}=await import(pathToFileURL(process.argv[1]));
+const machine=createHash("sha256").update(readFileSync("/etc/machine-id")).digest("hex");
+const pool=residentGpuPool(machine,{maintenance:true});
+console.error("ACM_GPU_POOL="+JSON.stringify(pool));
+if(pool.reason) process.exit(1);
+' "$source/src/resident-gpu-pool.mjs" || fail GPU_POOL_ADMISSION_REFUSED
 test ! -e "$evidence" && test ! -L "$evidence" && test ! -e "$proof" && test ! -L "$proof" &&
   test ! -e "$rules" && test ! -L "$rules" || fail GPU_POLICY_ALREADY_PRESENT
 for path do

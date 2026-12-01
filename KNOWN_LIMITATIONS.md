@@ -1,4 +1,10 @@
-# RC2 驗收邊界（2026-11-26）
+# 已知限制
+
+V2 個人 GPU 的參考配置為 Orin NX 與指定摘要的 Qwen3.5 2B。一次工作須取得完成幀、實際 offload、空駐留、引擎退出及記憶體回收證據。同機 Linux 控制器在頁池容量不足或讀值未知時提供 CPU。Nano A GPU、Intel GPU 及產品級 GPU 硬性記憶體隔離各自待驗。手機私人 HTTPS 須在使用者自己的私人網路和手機上驗收。 [環境與相容性](docs/COMPATIBILITY.md)
+
+Personal GPU support covers the verified NX hardware and pinned Qwen model. A cold or unreadable driver pool leaves CPU available. Nano A GPU, Intel GPU and hard GPU memory isolation require separate qualification. Private mobile HTTPS requires an actual device and a trusted private endpoint.
+
+## V1 RC2 驗收邊界（2026-11-26）
 
 2026-11-26 的 NX Legacy bounded CPU 單次實機回條為 `NX_LEGACY_BOUNDED_CPU_ACCEPT_LIMITED`，一次生成、零重試、4.969 秒。受限 slice 的採樣最大值為 708,984,832 bytes，精確峰值保持 `null`。原 R1 精確峰值資格仍獨立。最新狀態見[資格矩陣](docs/QUALIFICATION-MATRIX.md)。
 

@@ -38,6 +38,8 @@ const errors = {
   UPSTREAM_BUSY_OR_UNVERIFIED:[409,'設備正忙或無法核對可用資源'],
   GPU_OFFLOAD_UNVERIFIED:[503,'個人 GPU 尚未取得本次 offload 或容量證據'],
   GPU_ASSET_HOLD:[503,'獨立 GPU 引擎或模型資產需核對'],
+  GPU_POOL_UNKNOWN:[503,'無法核對本機 GPU 閒置頁數，可選 CPU 或 Auto'],
+  GPU_POOL_COLD:[409,'GPU 閒置頁不足，這次工作請選 CPU 或 Auto'],
   CAPACITY_UNKNOWN:[503,'目前無法核對設備可用記憶體'],
   CAPACITY_UNAVAILABLE:[409,'設備可用記憶體不足，或超出已驗證的模型參數範圍'],
   MODEL_CHAT_UNVERIFIED:[409,'Ollama 尚未回報該模型支援文字聊天'],
