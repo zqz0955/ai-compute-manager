@@ -88,7 +88,7 @@ After device dispatch handover, an administrator can create `/var/lib/acm-models
 
 ### NX 個人 GPU
 
-這個路徑適用已接管的 Orin NX、指定 Qwen 2B、固定 Ollama/CUDA 摘要及專用執行帳號。管理員完成冷備份、停止常駐控制器並核對排他派送權後，可使用 `tools/linux/qualify-nx-gpu.sh trial <站點檔> <新證據目錄>`。試跑使用私有引擎與等同既有模型的副本，檢查實際 offload、共享記憶體餘裕、卸載及程序群結束。此模式完成後還原本次裝置 ACL。
+這個路徑適用已接管的 Orin NX、指定 Qwen 2B、固定 Ollama/CUDA 摘要及專用執行帳號。管理員完成冷備份、停止常駐控制器並核對排他派送權後，可使用 `sudo sh tools/linux/qualify-nx-gpu.sh trial <站點檔> <新證據目錄>`。初次執行由既有 Ollama 帳號讀取指定資產，派送帳號核對 manifest、各層 SHA-256 及完整傳輸後寫入自己的私人副本。試跑檢查實際 offload、共享記憶體餘裕、卸載及程序群結束。此模式完成後撤回本次裝置 ACL。
 
 取得常駐授權後可使用 `enable` 模式。它在試跑通過後保存 root 擁有的現役回條，以及只適用這組 GPU 裝置和執行帳號的 udev 規則。接著在已通過核對的 NX 站點加入 `gpu: true` 並啟動控制器。要停用，先正常停止服務，以原證據目錄執行 `restore` 並移除站點旗標。證據目錄位於本次 ACM 管理者擁有的發布目錄內，結尾為 `gpu-trial`。既有 H3、H4、H5 和 CLEANUP 守門繼續各自生效。
 

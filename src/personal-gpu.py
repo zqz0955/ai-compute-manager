@@ -17,6 +17,7 @@ from pathlib import Path
 MODEL = "qwen3.5:2b-q4_K_M"
 TAG = "1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7"
 MANIFEST_SHA = "2fcba4e039b23928e05c8554adc262dbf5652d70bb20a36c947db9272c38c1dc"
+RESIDENT_ASSET_END = b"ACM-GPU-ASSETS-1"
 ENGINE = Path("/usr/local/bin/ollama")
 ENGINE_SHA = "645f7c676bac5d81332c43e5ef9d3acd792bc4391404582301c3f29eaf06c3ee"
 CUDA = Path("/usr/local/lib/ollama/cuda_jetpack6/libggml-cuda.so")
@@ -53,13 +54,13 @@ def identity(path):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def assets(root, prepare):
+def assets(root, prepare, stream=None):
     private_dir(root.parent)
     if prepare and not root.exists():
         # 準備中斷不會留下同名半成品，正式路徑只在完整驗證後出現。
         with tempfile.TemporaryDirectory(prefix=".prepare-gpu-", dir=root.parent) as directory:
             staged = Path(directory) / "gpu"
-            copy_assets(staged)
+            copy_assets(staged, stream)
             assets(staged, False)
             if root.exists() or root.is_symlink():
                 raise ValueError("asset destination changed")
@@ -78,40 +79,92 @@ def assets(root, prepare):
     return models
 
 
-def copy_assets(root):
+def checked_manifest(raw):
+    if hashlib.sha256(raw).hexdigest() != MANIFEST_SHA:
+        raise ValueError("manifest digest")
+    manifest = json.loads(raw)
+    blobs = [manifest["config"], *manifest["layers"]]
+    if len(blobs) != 7 or sum(x["size"] for x in blobs) > 3 * 1024**3:
+        raise ValueError("asset budget")
+    for entry in blobs:
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", entry["digest"]) or type(entry["size"]) is not int or entry["size"] < 1:
+            raise ValueError("asset descriptor")
+    return blobs
+
+
+def copy_blob(source, destination, entry):
+    digest = hashlib.sha256()
+    remaining = entry["size"]
+    while remaining:
+        chunk = source.read(min(remaining, 1048576))
+        if not chunk:
+            raise ValueError("blob size")
+        remaining -= len(chunk)
+        digest.update(chunk)
+        destination.write(chunk)
+    if digest.hexdigest() != entry["digest"][7:]:
+        raise ValueError("blob digest")
+
+
+def export_assets(output):
+    with (ORIGINAL / MANIFEST).open("rb") as file:
+        raw = file.read(65537)
+    blobs = checked_manifest(raw)
+    output.write(f"{len(raw)}\n".encode() + raw)
+    for entry in blobs:
+        source = ORIGINAL / "blobs" / entry["digest"].replace(":", "-", 1)
+        if identity(source)[2] != entry["size"]:
+            raise ValueError("blob size")
+        with source.open("rb") as stream:
+            copy_blob(stream, output, entry)
+    output.write(RESIDENT_ASSET_END)
+    output.flush()
+
+
+def copy_assets(root, stream=None):
     models = root / "models"
     seal = root / "assets.json"
-    original_manifest = ORIGINAL / MANIFEST
-    if sha(original_manifest) != MANIFEST_SHA:
-        raise ValueError("manifest digest")
-    manifest = json.loads(original_manifest.read_bytes())
-    blobs = [manifest["config"], *manifest["layers"]]
-    if sum(x["size"] for x in blobs) > 3 * 1024**3 or shutil.disk_usage(root.parent).free < 4 * 1024**3:
+    if stream is None:
+        with (ORIGINAL / MANIFEST).open("rb") as file:
+            raw = file.read(65537)
+    else:
+        length = stream.readline(12)
+        if not re.fullmatch(rb"[1-9][0-9]{0,4}\n", length) or int(length) > 65536:
+            raise ValueError("manifest length")
+        raw = stream.read(int(length))
+    blobs = checked_manifest(raw)
+    if shutil.disk_usage(root.parent).free < 4 * 1024**3:
         raise ValueError("disk budget")
     root.mkdir(mode=0o700)
     (models / MANIFEST).parent.mkdir(parents=True, mode=0o700)
     (models / "blobs").mkdir(mode=0o700)
     entries = {}
     for entry in blobs:
-        match = re.fullmatch(r"sha256:([a-f0-9]{64})", entry["digest"])
-        if not match:
-            raise ValueError("blob digest")
-        digest = match[1]
+        digest = entry["digest"][7:]
         relative = Path("blobs") / ("sha256-" + digest)
-        source, destination = ORIGINAL / relative, models / relative
-        if source.stat().st_size != entry["size"]:
-            raise ValueError("blob size")
-        # 複製已核對的內容，臨時引擎無法寫回共享模型庫。
-        with source.open("rb") as buf, destination.open("xb") as out:
-            shutil.copyfileobj(buf, out, 1048576)
+        destination = models / relative
+        with destination.open("xb") as out:
+            if stream is None:
+                source = ORIGINAL / relative
+                if identity(source)[2] != entry["size"]:
+                    raise ValueError("blob size")
+                with source.open("rb") as buf:
+                    copy_blob(buf, out, entry)
+            else:
+                copy_blob(stream, out, entry)
             out.flush()
             os.fsync(out.fileno())
         if sha(destination) != digest:
             raise ValueError("copied blob digest")
         destination.chmod(0o400)
         entries[str(relative)] = identity(destination)
+    if stream is not None and (stream.read(len(RESIDENT_ASSET_END)) != RESIDENT_ASSET_END or stream.read(1)):
+        raise ValueError("asset transfer incomplete")
     target = models / MANIFEST
-    shutil.copyfile(original_manifest, target)
+    with target.open("xb") as file:
+        file.write(raw)
+        file.flush()
+        os.fsync(file.fileno())
     if sha(target) != MANIFEST_SHA:
         raise ValueError("copied manifest digest")
     target.chmod(0o400)
@@ -166,6 +219,19 @@ def main():
     action = sys.argv[1]
     resident = sys.argv[2:] == ["resident"]
     root = Path("/var/lib/acm-models/gpu") if resident else Path.home().resolve() / ".local/share/acm-personal-gpu-v1"
+    if action == "export-assets" and resident:
+        # 沿用既有 Ollama 帳號的讀取權，無須修改共用模型庫或派送帳號群組。
+        import pwd
+
+        if os.getuid() != pwd.getpwnam("ollama").pw_uid or os.getuid() == 0:
+            return 49
+        export_assets(sys.stdout.buffer)
+        return 0
+    if action == "assets-ready" and resident:
+        if not root.exists() and not root.is_symlink():
+            return 56
+        assets(root, False)
+        return 0
     if action == "check" and resident:
         if not qualified_resident():
             return 49
@@ -177,8 +243,11 @@ def main():
     thermal = temperature()
     if available < MIN_AVAILABLE or thermal is None or thermal >= 85000:
         return 47
-    if action == "prepare":
+    if action == "prepare" and not resident:
         assets(root, True)
+        return 0
+    if action == "import-assets" and resident:
+        assets(root, True, sys.stdin.buffer)
         return 0
     if action not in ("trial", "generate"):
         return 49

@@ -108,3 +108,47 @@ test -e "$area/live/proof"
 `;
     execFileSync('/bin/sh',['-c',script,'gpu-fixture',helper,fixture.root],{encoding:'utf8',timeout:10000});
   });
+
+test('resident GPU import rejects incomplete or altered model transfers before publication',
+  {skip:process.platform!=='linux'},async t=>{
+    const fixture=await createWorkspaceFixture('jcm-gpu-assets-',[]);
+    t.after(()=>fixture.clean());
+    const worker=fileURLToPath(new URL('../src/personal-gpu.py',import.meta.url));
+    const python=String.raw`
+import hashlib, io, json, os, sys, tempfile
+from pathlib import Path
+os.umask(0o077)
+ns={"__name__":"fixture"}
+exec(Path(sys.argv[1]).read_text(),ns)
+parts=[bytes([i])*(i+1) for i in range(7)]
+entries=[{"size":len(part),"digest":"sha256:"+hashlib.sha256(part).hexdigest()} for part in parts]
+raw=json.dumps({"config":entries[0],"layers":entries[1:]}).encode()
+ns["MANIFEST_SHA"]=hashlib.sha256(raw).hexdigest()
+with tempfile.TemporaryDirectory(dir=sys.argv[2]) as directory:
+    root=Path(directory)/"source"
+    ns["ORIGINAL"]=root
+    manifest=root/ns["MANIFEST"]
+    manifest.parent.mkdir(parents=True)
+    manifest.write_bytes(raw)
+    blobs=root/"blobs"
+    blobs.mkdir()
+    for part,entry in zip(parts,entries):
+        (blobs/entry["digest"].replace(":","-",1)).write_bytes(part)
+    payload=io.BytesIO()
+    ns["export_assets"](payload)
+    clean=payload.getvalue()
+    prefix=len(str(len(raw)))+1+len(raw)
+    for invalid in [clean[:-1],clean+b"x",clean[:prefix]+b"x"+clean[prefix+1:]]:
+        target=Path(directory)/"gpu"
+        try:
+            ns["assets"](target,True,io.BytesIO(invalid))
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid transfer accepted")
+        assert not target.exists()
+    ns["assets"](target,True,io.BytesIO(clean))
+    assert ns["assets"](target,False).is_dir()
+`;
+    execFileSync(process.env.ACM_TEST_PYTHON??'python3',['-I','-B','-c',python,worker,fixture.root],{timeout:10000});
+  });

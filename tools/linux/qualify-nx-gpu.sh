@@ -95,10 +95,20 @@ revert() {
 }
 trap 'revert "$@"' EXIT
 trap 'exit 1' HUP INT TERM
-for path do setfacl -n -m "u:$worker:rw" -- "$path"; done
 script=$(cat -- "$source/src/ollama-process.py" "$source/src/personal-gpu.py")
-(cd /; runuser -u "$worker" -- timeout -k 12 130 python3 -I -B -c "$script" prepare resident) ||
-  fail GPU_ASSET_PREPARATION_FAILED
+asset_state=0
+(cd /; runuser -u "$worker" -- timeout 15 python3 -I -B -c "$script" assets-ready resident) || asset_state=$?
+case "$asset_state" in
+  0) ;;
+  56)
+    # 完整的串流結尾只會在匯出端完成逐層核對後送出。
+    (cd /; runuser -u ollama -- timeout -k 12 150 python3 -I -B -c "$script" export-assets resident) |
+      (cd /; runuser -u "$worker" -- timeout -k 12 160 python3 -I -B -c "$script" import-assets resident) ||
+      fail GPU_ASSET_TRANSFER_FAILED
+    ;;
+  *) fail GPU_ASSET_INTEGRITY_HOLD ;;
+esac
+for path do setfacl -n -m "u:$worker:rw" -- "$path"; done
 (cd /; runuser -u "$worker" -- timeout -k 12 130 python3 -I -B -c "$script" trial resident) > "$evidence/trial-stream.txt" <<'REQUEST' ||
   fail GPU_TRIAL_WORKER_FAILED
 {"model":"qwen3.5:2b-q4_K_M","messages":[{"role":"user","content":"Reply in one short sentence about a safe model install."}],"stream":true,"think":false,"truncate":false,"shift":false,"keep_alive":0,"options":{"num_gpu":99,"num_ctx":4096,"num_predict":24,"temperature":0.2,"top_p":0.9}}
