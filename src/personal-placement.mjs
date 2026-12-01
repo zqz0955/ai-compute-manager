@@ -26,17 +26,22 @@ function selectBudget(context,maxTokens,inputTokens,maxContext,maxOutput,priorTu
 export function placePersonal({device,model,processor,context,maxTokens,inputTokens=0,priorTurnCosts=[],devices,active,limit,history}){
   if(active.length>=limit||active.some(job=>job.processor==='gpu')) throw fail('BUSY');
   const candidates=[];
-  let failure=null,cpuOnlyMatch=false;
+  let failure=null,cpuOnlyFailure=null;
   for(const node of devices){
     if(device!=='auto'&&node.id!==device) continue;
     const row=node.models.find(item=>item.name===model);
     if(!row) continue;
-    if(!row.eligible||node.status!=='ONLINE'){failure=fail(row.reason??'MODEL_UNAVAILABLE');continue;}
-    // 純 CPU 節點不能覆蓋同模型在 GPU 節點上的容量或資格原因。
-    if(processor==='gpu'&&!row.gpu){cpuOnlyMatch=true;continue;}
-    if(active.some(job=>job.device===node.id)||processor==='gpu'&&active.length){failure=fail('BUSY');continue;}
     const gpuReady=row.gpu?.available===true&&!active.length;
-    if(processor==='gpu'&&!gpuReady){failure=fail(row.gpu?.reason??'GPU_OFFLOAD_UNVERIFIED');continue;}
+    let reason;
+    if(!row.eligible||node.status!=='ONLINE') reason=row.reason??'MODEL_UNAVAILABLE';
+    else if(active.some(job=>job.device===node.id)||processor==='gpu'&&active.length) reason='BUSY';
+    else if(processor==='gpu'&&!gpuReady) reason=row.gpu?.reason??'GPU_OFFLOAD_UNVERIFIED';
+    if(reason){
+      // 即使純 CPU 設備也已斷線，指定 GPU 時仍應交付具 GPU 設備的實際診斷。
+      if(processor==='gpu'&&!row.gpu) cpuOnlyFailure??=fail(reason);
+      else failure=fail(reason);
+      continue;
+    }
     const modes=processor==='auto'?(gpuReady?['cpu','gpu']:['cpu']):[processor];
     for(const mode of modes){
       const limits=mode==='gpu'?row.gpu:row;
@@ -48,7 +53,7 @@ export function placePersonal({device,model,processor,context,maxTokens,inputTok
         rate:measured?.metrics.tokensPerSecond??null,free:node.metrics?.availableKiB??0});
     }
   }
-  if(!candidates.length) throw failure??fail(cpuOnlyMatch?'GPU_OFFLOAD_UNVERIFIED':'MODEL_UNAVAILABLE');
+  if(!candidates.length) throw failure??cpuOnlyFailure??fail('MODEL_UNAVAILABLE');
   // 保留完整歷史優先。輸出明確指定時，每個候選均須保留相同額度。
   const complete=candidates.every(candidate=>candidate.rate!==null);
   candidates.sort((a,b)=>b.retainedTurns-a.retainedTurns||(complete?b.rate-a.rate:0)||

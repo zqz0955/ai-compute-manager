@@ -29,6 +29,14 @@ test('resident GPU placement requires a local read-only idle counter and room fo
     row.gpu=gpuAvailability(row,{availableKiB:12*1024**2},true,pool);
     assert.equal(placePersonal(request).processor,'cpu');
     assert.throws(()=>placePersonal({...request,processor:'gpu'}),{code:pool.reason});
+    for(const [status,reason] of [['OFFLINE','CAPACITY_UNKNOWN'],['ONLINE','CAPACITY_UNAVAILABLE']]){
+      const cpu={id:'nano-a',status,models:[{name:row.name,eligible:false,reason}]};
+      for(const devices of [[...request.devices,cpu],[cpu,...request.devices]]){
+        assert.throws(()=>placePersonal({...request,device:'auto',processor:'gpu',devices}),{code:pool.reason});
+        assert.throws(()=>placePersonal({...request,device:'nano-a',processor:'gpu',devices}),{code:reason});
+        assert.equal(placePersonal({...request,device:'auto',devices}).processor,'cpu');
+      }
+    }
   }
   for(const invalid of [mount.replace(' ro,',' rw,'),mount.replace(attribute,'/other'),mount+'\n'+mount,
     mount.replace(' - debugfs ',' - tmpfs ')]){
