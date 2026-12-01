@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {mkdir} from 'node:fs/promises';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {mkdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
@@ -42,6 +42,36 @@ with patch("os.access", return_value=True):
     info.st_mode = stat.S_IFLNK | 0o644
     assert not check()
 print("NX_GPU_PROOF_BOUND")`;
+
+test('GPU qualification passes only JSON to its worker and stops on worker failure',
+  {skip:process.platform!=='linux'},async t=>{
+    const area=await createWorkspaceFixture('jcm-gpu-trial-input-',['trial-stream.txt']);
+    t.after(()=>area.clean());
+    const source=await readFile(new URL('../tools/linux/qualify-nx-gpu.sh',import.meta.url),'utf8');
+    const lines=source.split(/\r?\n/u);
+    const worker=lines.findIndex(line=>line.includes('trial resident) >'));
+    const parser=lines.findIndex((line,index)=>index>worker&&line.startsWith('python3 -I -B -c'));
+    assert(worker>=0&&parser>worker);
+    const script=String.raw`
+set -eu
+evidence=$1
+worker=fixture
+script=worker-source
+worker_exit=$2
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+runuser() {
+  python3 -I -B -c 'import json,sys; assert json.load(sys.stdin)["model"] == "qwen3.5:2b-q4_K_M"' || return 49
+  return "$worker_exit"
+}
+`;
+    for(const [workerExit,expected] of [['0',0],['49',1]]){
+      const command=script + lines.slice(worker,parser).join('\n') + '\nprintf "PARSER_REACHED\\n"\n';
+      const result=spawnSync('/bin/sh',['-c',command,'fixture',area.root,workerExit],{encoding:'utf8',timeout:10000});
+      assert.equal(result.status,expected,result.stderr);
+      assert.equal(result.stdout.trim(),expected?'':'PARSER_REACHED');
+      assert.equal(result.stderr.trim(),expected?'GPU_TRIAL_WORKER_FAILED':'');
+    }
+  });
 
 test('resident GPU requires qualified identity, immutable proof and current device permissions',
   {skip:process.platform==='win32'&&!process.env.ACM_TEST_PYTHON},()=>{

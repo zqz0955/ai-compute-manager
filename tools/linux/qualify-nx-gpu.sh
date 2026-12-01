@@ -109,10 +109,14 @@ case "$asset_state" in
   *) fail GPU_ASSET_INTEGRITY_HOLD ;;
 esac
 for path do setfacl -n -m "u:$worker:rw" -- "$path"; done
-(cd /; runuser -u "$worker" -- timeout -k 12 130 python3 -I -B -c "$script" trial resident) > "$evidence/trial-stream.txt" <<'REQUEST' ||
-  fail GPU_TRIAL_WORKER_FAILED
+if (cd /; runuser -u "$worker" -- timeout -k 12 130 python3 -I -B -c "$script" trial resident) > "$evidence/trial-stream.txt" <<'REQUEST'
 {"model":"qwen3.5:2b-q4_K_M","messages":[{"role":"user","content":"Reply in one short sentence about a safe model install."}],"stream":true,"think":false,"truncate":false,"shift":false,"keep_alive":0,"options":{"num_gpu":99,"num_ctx":4096,"num_predict":24,"temperature":0.2,"top_p":0.9}}
 REQUEST
+then
+  :
+else
+  fail GPU_TRIAL_WORKER_FAILED
+fi
 python3 -I -B -c '
 import json,sys
 status=sys.stdin.readline().strip()
