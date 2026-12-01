@@ -17,7 +17,9 @@ source = Path(sys.argv[1]).read_text(encoding="utf-8")
 exec(compile(source, "personal-gpu.py", "exec"), namespace)
 namespace["sha"] = lambda _path: "m" * 64
 receipt = {
-    "version": 1, "machineSha256": "m" * 64, "model": namespace["MODEL"],
+    "version": 2, "machineSha256": "m" * 64, "model": namespace["MODEL"],
+    "devices": ["/dev/nvmap", "/dev/nvgpu/igpu0/ctrl", "/dev/nvgpu/igpu0/as",
+                "/dev/nvgpu/igpu0/channel", "/dev/nvgpu/igpu0/tsg"],
     "assetSha256": namespace["MANIFEST_SHA"], "engineSha256": namespace["ENGINE_SHA"],
     "cudaSha256": namespace["CUDA_SHA"],
 }
@@ -29,7 +31,7 @@ namespace["RESIDENT_PROOF"] = proof
 check = namespace["qualified_resident"]
 with patch("os.access", return_value=True):
     assert check()
-with patch("os.access", side_effect=lambda path, _mode: path != "/dev/nvhost-tsg-gpu"):
+with patch("os.access", side_effect=lambda path, _mode: path != "/dev/nvgpu/igpu0/ctrl"):
     assert not check()
 with patch("os.access", return_value=True):
     info.st_mode = stat.S_IFREG | 0o666
@@ -38,6 +40,10 @@ with patch("os.access", return_value=True):
     for key in ("machineSha256", "assetSha256", "engineSha256", "cudaSha256"):
         proof.read_bytes.return_value = json.dumps({**receipt, key: "x" * 64}).encode()
         assert not check()
+    proof.read_bytes.return_value = json.dumps({**receipt, "version": 1}).encode()
+    assert not check()
+    proof.read_bytes.return_value = json.dumps({**receipt, "devices": ["/dev/nvhost-ctrl-gpu"]}).encode()
+    assert not check()
     proof.read_bytes.return_value = json.dumps(receipt).encode()
     info.st_mode = stat.S_IFLNK | 0o644
     assert not check()

@@ -25,8 +25,8 @@ CUDA_SHA = "07e4d5a134c70b2b367146708bfc71c473498fce11e0937c2092d107ed867729"
 ORIGINAL = Path("/usr/share/ollama/.ollama/models")
 MANIFEST = Path("manifests/registry.ollama.ai/library/qwen3.5/2b-q4_K_M")
 RESIDENT_PROOF = Path("/etc/acm-personal-gpu.json")
-RESIDENT_DEVICES = ("/dev/nvmap", "/dev/nvhost-ctrl-gpu", "/dev/nvhost-as-gpu",
-                    "/dev/nvhost-gpu", "/dev/nvhost-tsg-gpu")
+RESIDENT_DEVICES = ("/dev/nvmap", "/dev/nvgpu/igpu0/ctrl", "/dev/nvgpu/igpu0/as",
+                    "/dev/nvgpu/igpu0/channel", "/dev/nvgpu/igpu0/tsg")
 MIN_AVAILABLE = 8 * 1024 * 1024
 STOP_AVAILABLE = 6 * 1024 * 1024
 
@@ -181,7 +181,8 @@ def qualified_resident():
             info.st_mode & 0o022 or info.st_size > 2048):
         return False
     evidence = json.loads(RESIDENT_PROOF.read_bytes())
-    expected = {"version": 1, "machineSha256": sha(Path("/etc/machine-id")), "model": MODEL,
+    expected = {"version": 2, "machineSha256": sha(Path("/etc/machine-id")), "model": MODEL,
+                "devices": list(RESIDENT_DEVICES),
                 "assetSha256": MANIFEST_SHA, "engineSha256": ENGINE_SHA, "cudaSha256": CUDA_SHA}
     return evidence == expected and all(os.access(path, os.R_OK | os.W_OK) for path in RESIDENT_DEVICES)
 

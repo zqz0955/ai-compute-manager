@@ -54,9 +54,16 @@ idle() {
       python3 -I -B -c 'import json,sys; sys.exit(json.load(sys.stdin).get("models") != [])'
 }
 idle || fail GPU_RESOURCE_HOLD
-set -- /dev/nvmap /dev/nvhost-ctrl-gpu /dev/nvhost-as-gpu /dev/nvhost-gpu /dev/nvhost-tsg-gpu
+# JetPack 6 的 nvidia-gpu-v2 與舊 nvhost 節點有不同的裝置身分。
+set -- /dev/nvmap /dev/nvgpu/igpu0/ctrl /dev/nvgpu/igpu0/as /dev/nvgpu/igpu0/channel /dev/nvgpu/igpu0/tsg
 for path do
-  test -c "$path" && test ! -L "$path" && test "$(stat -c '%u' -- "$path")" = 0 || fail GPU_DEVICE_CHANGED
+  test -c "$path" && test "$(realpath -e -- "$path")" = "$path" &&
+    test "$(stat -c '%u' -- "$path")" = 0 || fail GPU_DEVICE_CHANGED
+  expected=misc
+  if [ "$path" != /dev/nvmap ]; then expected=nvidia-gpu-v2; fi
+  properties=$(udevadm info --query=property --name="$path") || fail GPU_DEVICE_CHANGED
+  printf '%s\n' "$properties" | grep -Fxq "DEVNAME=$path" || fail GPU_DEVICE_CHANGED
+  printf '%s\n' "$properties" | grep -Fxq "SUBSYSTEM=$expected" || fail GPU_DEVICE_CHANGED
 done
 . "$source/tools/linux/personal-gpu-policy.sh"
 if [ "$action" = restore ]; then
@@ -74,13 +81,15 @@ mkdir -m 0700 -- "$evidence"
 getfacl --absolute-names -- "$@" > "$evidence/before.acl"
   "$runtime" -e '
 const fs=require("node:fs"),sha=p=>require("node:crypto").createHash("sha256").update(fs.readFileSync(p)).digest("hex");
-const evidence={version:1,machineSha256:sha("/etc/machine-id"),model:"qwen3.5:2b-q4_K_M",
+const evidence={version:2,machineSha256:sha("/etc/machine-id"),model:"qwen3.5:2b-q4_K_M",devices:process.argv.slice(1),
  assetSha256:sha("/usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/qwen3.5/2b-q4_K_M"),
  engineSha256:sha("/usr/local/bin/ollama"),cudaSha256:sha("/usr/local/lib/ollama/cuda_jetpack6/libggml-cuda.so")};
 process.stdout.write(JSON.stringify(evidence)+"\n");
-' > "$evidence/proof.json"
+' "$@" > "$evidence/proof.json"
   for path do
-    printf 'ACTION=="add|change", KERNEL=="%s", RUN+="/usr/bin/setfacl -n -m u:%s:rw %s"\n' "${path##*/}" "$worker" "$path"
+    expected=misc
+    if [ "$path" != /dev/nvmap ]; then expected=nvidia-gpu-v2; fi
+    printf 'ACTION=="add|change", SUBSYSTEM=="%s", ENV{DEVNAME}=="%s", RUN+="/usr/bin/setfacl -n -m u:%s:rw %s"\n' "$expected" "$path" "$worker" "$path"
   done > "$evidence/udev.rules"
 # 準備紀錄落盤後才授權。即使遭強制終止，也能從同一紀錄接續撤回。
 touch "$evidence/prepared"
@@ -109,6 +118,9 @@ case "$asset_state" in
   *) fail GPU_ASSET_INTEGRITY_HOLD ;;
 esac
 for path do setfacl -n -m "u:$worker:rw" -- "$path"; done
+(cd /; runuser -u "$worker" -- /bin/sh -c '
+  for device do test -r "$device" && test -w "$device" || exit 1; done
+' acm-gpu-access "$@") || fail GPU_DEVICE_ACCESS_DENIED
 if (cd /; runuser -u "$worker" -- timeout -k 12 130 python3 -I -B -c "$script" trial resident) > "$evidence/trial-stream.txt" <<'REQUEST'
 {"model":"qwen3.5:2b-q4_K_M","messages":[{"role":"user","content":"Reply in one short sentence about a safe model install."}],"stream":true,"think":false,"truncate":false,"shift":false,"keep_alive":0,"options":{"num_gpu":99,"num_ctx":4096,"num_predict":24,"temperature":0.2,"top_p":0.9}}
 REQUEST
