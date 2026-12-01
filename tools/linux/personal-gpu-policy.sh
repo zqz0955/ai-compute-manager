@@ -21,13 +21,11 @@ retire_policy_slot() {
   live=$1; saved=$2; expected=$3
   check_policy_slot "$live" "$saved" "$expected" || return 1
   if policy_exists "$live"; then
-    if policy_exists "$saved"; then
-      rm -- "$live" || return 1
-    else
-      mv -T -- "$live" "$saved" || return 1
-    fi
+    # 先在證據磁區原子完成封存，再移除現役檔。跨掛載點也不會留下半份回條。
+    if ! policy_exists "$saved"; then publish_nx_gpu_policy "$expected" "$saved" || return 1; fi
+    policy_matches "$live" "$expected" && rm -- "$live" || return 1
   fi
-  ! policy_exists "$live"
+  ! policy_exists "$live" && sync -f "$(dirname -- "$live")"
 }
 withdraw_nx_gpu() {
   evidence=$1; proof=$2; rules=$3; worker=$4
@@ -37,6 +35,10 @@ withdraw_nx_gpu() {
   for item in proof.json udev.rules; do
     policy_matches "$evidence/$item" "$evidence/$item" || return 1
   done
+  if test -f "$evidence/restored"; then
+    ! policy_exists "$proof" && ! policy_exists "$rules"
+    return $?
+  fi
   check_policy_slot "$proof" "$evidence/retired-proof.json" "$evidence/proof.json" &&
     check_policy_slot "$rules" "$evidence/retired-udev.rules" "$evidence/udev.rules" || return 1
   retire_policy_slot "$proof" "$evidence/retired-proof.json" "$evidence/proof.json" &&

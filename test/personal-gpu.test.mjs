@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
@@ -52,9 +54,12 @@ test('resident GPU requires qualified identity, immutable proof and current devi
 test('GPU entitlement revocation resumes after rules retire and one ACL removal fails',
   {skip:process.platform!=='linux'},async t=>{
     const fixture=await createWorkspaceFixture('jcm-gpu-policy-',
-      ['proof.json','udev.rules','prepared','live-proof','live-rules','retired-proof.json','retired-udev.rules','restored',
+      ['proof.json','udev.rules','prepared',join('live','proof'),join('live','rules'),'retired-proof.json','retired-udev.rules','restored',
         'acl-a','acl-b','stop-reload','stop-second']);
     t.after(()=>fixture.clean());
+    const live=join(fixture.root,'live');
+    await mkdir(live,{mode:0o700});
+    await fixture.recordDirectory(live);
     const helper=fileURLToPath(new URL('../tools/linux/personal-gpu-policy.sh',import.meta.url));
     const script=String.raw`
 set -eu
@@ -64,6 +69,12 @@ stat() {
   case "$2" in '%u:%a') echo 0:700;; '%u:%h') echo 0:1;; *) return 2;; esac
 }
 udevadm() { test ! -e "$area/stop-reload"; }
+mv() {
+  last=''
+  for arg do previous=$last; last=$arg; done
+  test "$(dirname -- "$previous")" = "$(dirname -- "$last")" || return 1
+  command mv "$@"
+}
 getfacl() {
   cat "$area/acl-$3" 2>/dev/null || :
   echo 'user:unrelated:r--'
@@ -78,11 +89,11 @@ printf 'rules\n' > "$area/udev.rules"
 printf 'user:acm-executor:rw-\n' > "$area/acl-a"
 printf 'user:acm-executor:rw-\n' > "$area/acl-b"
 touch "$area/prepared" "$area/stop-reload" "$area/stop-second"
-publish_nx_gpu_policy "$area/proof.json" "$area/live-proof"
-publish_nx_gpu_policy "$area/udev.rules" "$area/live-rules"
-withdraw() { withdraw_nx_gpu "$area" "$area/live-proof" "$area/live-rules" acm-executor a b; }
+publish_nx_gpu_policy "$area/proof.json" "$area/live/proof"
+publish_nx_gpu_policy "$area/udev.rules" "$area/live/rules"
+withdraw() { withdraw_nx_gpu "$area" "$area/live/proof" "$area/live/rules" acm-executor a b; }
 if withdraw; then exit 1; fi
-test ! -e "$area/live-proof" && test ! -e "$area/live-rules"
+test ! -e "$area/live/proof" && test ! -e "$area/live/rules"
 test ! -e "$area/restored" && test -e "$area/acl-a" && test -e "$area/acl-b"
 rm -- "$area/stop-reload"
 if withdraw; then exit 1; fi
@@ -91,6 +102,9 @@ rm -- "$area/stop-second"
 withdraw
 test -e "$area/restored" && test ! -e "$area/acl-b"
 withdraw
+cp -- "$area/proof.json" "$area/live/proof"
+if withdraw; then exit 1; fi
+test -e "$area/live/proof"
 `;
     execFileSync('/bin/sh',['-c',script,'gpu-fixture',helper,fixture.root],{encoding:'utf8',timeout:10000});
   });
