@@ -1,27 +1,20 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { launchChrome } from '../tools/fixtures/browser-fixture.mjs';
 import { test } from 'node:test';
 
 test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史比較與唯讀快照', {
   skip: process.env.ACM_DASHBOARD_BROWSER !== '1',
 }, async t => {
   const { createWorkspaceFixture } = await import('../tools/fixtures/workspace-fixture.mjs');
-  const require = createRequire(import.meta.url);
-  const { chromium } = require(require.resolve('playwright', { paths: [resolve(dirname(process.execPath), '../node_modules')] }));
   const profile = await createWorkspaceFixture('jcm-dashboard-', []);
-  const browser = await chromium.launchPersistentContext(profile.root, {
-    channel: 'chrome',headless:true,
-    viewport: { width: 1440, height: 900 },
-    locale: 'zh-TW',
-    args: ['--disable-background-networking', '--disable-component-update', '--no-first-run'],
-  });
+  let browser;
   t.after(async () => {
-    await browser.close();
-    try { await profile.clean(); }
-    catch { t.diagnostic('保留瀏覽器設定檔供工作區身分核對：' + profile.root); }
+    await browser?.close();
+    await profile.clean();
   });
+  browser = await launchChrome(profile);
+  const page = await browser.newPage({viewport: {width:1440,height:900}, locale:'zh-TW'});
   const origin = 'http://127.0.0.1';
   const reader = 'r'.repeat(43), runner = 'w'.repeat(43);
   const now = Date.now();
@@ -58,7 +51,7 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
     archive: readOnly ? { source: 'V0.6_SNAPSHOT', capturedAt: now - 2000, requestsCount: 21, holdsCount: 7,
       tasks: archivedTasks, duals: [{ id: 'archive-dual', createdAt: now - 5000, parallel: 'observed', lanes: archivedTasks }] } : null,
   });
-  await browser.route('**/*', async route => {
+  await page.route('**/*', async route => {
     const req = route.request();
     const url = new URL(req.url());
     const token = req.headers().authorization;
@@ -120,7 +113,6 @@ test('Dashboard 瀏覽器驗收：分權、模擬工作、取消保留、歷史�
       await route.abort();
     }
   });
-  const page = browser.pages()[0];
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
   const find = id => page.locator('#' + id);

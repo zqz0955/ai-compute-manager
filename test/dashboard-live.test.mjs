@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {createRequire} from 'node:module';
+import {launchChrome} from '../tools/fixtures/browser-fixture.mjs';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
-import {dirname,join,resolve} from 'node:path';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {startService} from '../server.mjs';
@@ -10,19 +10,15 @@ import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
 
 test('Chrome 真正連到隔離服務，試用、工作權限與手機版操作',{skip:process.env.ACM_DASHBOARD_BROWSER!=='1'},async t=>{
   const project=fileURLToPath(new URL('../',import.meta.url));
-  const require=createRequire(import.meta.url);
-  const {chromium}=require(require.resolve('playwright',{paths:[resolve(dirname(process.execPath),'../node_modules')]}));
   const known=['config.json','tokens.json','install-manifest.json','storage-seal.json','maintenance.lock',
     ...['controller.sqlite','telemetry.sqlite'].flatMap(db=>['','-wal','-shm','-journal'].map(suffix=>'data/'+db+suffix))];
   const dir=await createWorkspaceFixture('jcm-live-dashboard-',known.map(name=>join('preview',name)));
-  const profile=await createWorkspaceFixture('jcm-live-chrome-',[]);
   const install=join(dir.root,'preview'),config=join(install,'config.json');
   let app,browser;
   t.after(async()=>{
     await browser?.close();
     await app?.close();
     await dir.clean();
-    try{await profile.clean();}catch{t.diagnostic('保留 Chrome 隔離設定檔以便目錄身分核對');}
   });
   const command=(...args)=>{
     const result=spawnSync(process.execPath,[join(project,'tools','rc.mjs'),...args],{
@@ -39,10 +35,9 @@ test('Chrome 真正連到隔離服務，試用、工作權限與手機版操作'
   const runner=command('token','issue',install,'preview-runner','models:run').token;
   app=await startService(config,{audit:()=>{}});
   const origin='http://127.0.0.1:'+app.info.port;
-  browser=await chromium.launchPersistentContext(profile.root,{channel:'chrome',headless:true,
-    viewport:{width:1440,height:1050},locale:'zh-TW',args:['--disable-background-networking','--disable-component-update','--no-first-run']});
-  await browser.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-  const page=browser.pages()[0];
+  browser=await launchChrome(dir);
+  const page=await browser.newPage({viewport:{width:1440,height:1050},locale:'zh-TW'});
+  await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   const errors=[];
   page.on('pageerror',cause=>errors.push(cause.message));
   const find=id=>page.locator('#'+id);

@@ -1,8 +1,8 @@
 // 只在獨立終端執行。實際啟動全新安裝，將本次憑證保留在程序記憶體，從不傳給外部服務。
 import assert from 'node:assert/strict';
 import {existsSync,readFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
-import {dirname,join,resolve} from 'node:path';
+import {join} from 'node:path';
+import {launchChrome} from './browser-fixture.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {installationFixture,recordSlot} from './installation-fixture.mjs';
@@ -14,9 +14,6 @@ const report={database:'isolated',inference:false};
 const lines=[],original=console.log;
 let browser;
 try{
-  for(const name of ['TEMP','TMP','TMPDIR']) process.env[name]=fixture.root;
-  const require=createRequire(import.meta.url);
-  const {chromium}=require(require.resolve('playwright',{paths:[resolve(dirname(process.execPath),'../node_modules')]}));
   process.argv=[process.execPath,fileURLToPath(new URL('../rc.mjs',import.meta.url)),'first-run',slot];
   console.log=line=>lines.push(...line.split('\n'));
   try{await import('../rc.mjs');}finally{console.log=original;}
@@ -28,7 +25,7 @@ try{
   const {origin}=new URL(url);
   const query=(path,key)=>fetch(origin+path,{headers:{authorization:'Bearer '+key},redirect:'error',signal:AbortSignal.timeout(5000)});
   const errors=[];
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--disable-background-networking','--disable-component-update','--no-first-run']});
+  browser=await launchChrome(fixture);
   const page=await browser.newPage();
   await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
   page.on('pageerror',()=>errors.push('page'));
