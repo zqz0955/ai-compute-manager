@@ -2,7 +2,7 @@
 
 工作區擁有者可從 Ollama 官方 Registry 核對名稱、大小與 manifest SHA-256，再確認下載、查看進度、取消、接續或移除所選的私人副本。正式設備上的共用 Ollama 模型與推論資格仍由原設備守門管理。
 
-2.2 審查版在取消或連線中斷後保留已存位元組。再核對相同 manifest 並確認接續時，先重新讀取前綴計算雜湊，要求剩餘範圍。伺服器若傳回完整內容，通過標頭核對後從該層的開頭重新寫入。範圍不符時拒絕拼接。雜湊不符的分段不會安裝，其他已驗證層保留。已存大小含未完成部分，無法代表整體已通過驗證。
+2.2 審查版在取消或連線中斷後保留已存位元組。再次核對同一份 manifest 並確認接續後，ACM 依檔案長度要求剩餘範圍。範圍不符時拒絕拼接。若伺服器傳回完整內容，核對標頭後會從該層的開頭重新寫入。寫完並關閉檔案後，ACM 會讀回整層，確認長度及 SHA-256 才允許安裝。摘要不符的層須重新下載，其他已驗證層保留。已存大小包含未驗證的部分。
 
 ## 啟用與使用
 
@@ -20,7 +20,7 @@
 
 ## English
 
-After an interruption, confirm the same manifest again. ACM rehashes the partial file and checks the [Content-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.4) before appending. A valid full response restarts that layer. A wrong range or digest cannot publish a layer. Saved bytes include unverified progress. Registry behavior may vary.
+After an interruption, confirm the same manifest again. ACM requests the missing bytes and checks the [Content-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.4) before appending. A valid full response restarts that layer. After the writer closes, ACM reads the entire layer back to verify length and SHA-256. A wrong range or digest prevents publication. Saved bytes include unverified progress. Registry behavior may vary.
 
 Stop the personal service and run `node tools/rc.mjs model-library <installation> <private-library>`. Change the default 3 GiB per model, 8 GiB total and 16 entries through `model-library-capacity <installation> <model-GiB> <total-GiB> <entries>`. Restart and use **Model Center → Private Model Library** to review the size, license and manifest digest. The downloader accepts exact tags from the official Ollama Library registry. A resumed download retains verified layers. Confirm **Install to** for a provisioned device once the download is ready.
 

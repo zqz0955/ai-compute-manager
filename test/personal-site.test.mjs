@@ -97,6 +97,7 @@ async function siteFixture(t){
     const target=args.at(-2).endsWith('@'+other.ip)?other:worker;
     const command=args.at(-1);let out='',code=0,diagnostic='',paused;
     if(command.includes('acm-dispatch-fence')){
+      if(!command.includes('--data-binary @-')) peer.onGate?.();
       assert.ok(command.includes(revocationSha256));assert.ok(command.includes(target.machineSha256));
       assert.ok(command.includes(' '+authority+' [a-f0-9]'));assert.ok(command.includes('127.0.0.1:11434'));
       if(peer.owner!==authority) code=51;
@@ -216,6 +217,24 @@ test('新站點從唯讀盤點到設備排他授權，缺少完成幀跨重啟�
   assert.equal(peer.dispatches,2);assert.equal(peer.checks,1);
 });
 
+test('最終身分核對期間保護埠被占用，不啟動推論，亦不插入同機盤點',async t=>{
+  const {peer,job,open,reopen}=await siteFixture(t);
+  const site=open();
+  let gates=0,poll;
+  peer.inventories=[];
+  peer.onGate=()=>{
+    if(++gates===2){
+      // 在正式派送前製造一次背景採樣，並模擬舊服務這時才占用埠。
+      poll=site.devices();
+      peer.portBusy=true;
+    }
+  };
+  await assert.rejects(site.generate(job,()=>{}),{code:'FORMAL_STATE_NEEDS_CHECK'});
+  await poll;
+  assert.ok(poll);assert.equal(peer.dispatches,0);assert.deepEqual(peer.inventories,[]);
+  assert.equal(reopen().hold(),null);
+});
+
 test('已收到可信終態，事後唯讀核對遇到連線重設可恢復，不重播推論',async t=>{
   const {peer,job,open,reopen}=await siteFixture(t);
   const backend=open(),chunks=[];
@@ -261,6 +280,8 @@ for(const action of ['install','delete']) test('私人模型 '+action+' 只在�
     const reservations=createPersonalReservations(options);
     let sent=0,checks=0;
     const run=()=>changeReservedModel(reservations,{device:'worker',action,digest:model},async()=>{
+      assert.equal(reservations.hasSlot('worker','cpu'),false);
+    },async()=>{
       sent++;assert.equal(reservations.count,1);
       if(receipt===undefined) throw Object.assign(Error('lost'),{transportInterrupted:true});
       return typeof receipt==='string'?receipt:JSON.stringify(receipt);

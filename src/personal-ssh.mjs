@@ -185,13 +185,15 @@ async function confirmRelease(check){
   }
 }
 
-export async function changeReservedModel(reservations,{device,action,digest},send,check){
+export async function changeReservedModel(reservations,{device,action,digest},admit,send,check){
   if(!['install','delete'].includes(action)||!sha.test(digest)) throw fail('BAD_REQUEST');
   const state=action==='install'?'INSTALLED':'REMOVED';
   const release=reservations.reserve({device,model:digest,processor:'cpu'});
-  let clean=false;
+  let clean=true;
   try{
+    await admit();
     let output;
+    clean=false;
     try{output=await send();}
     catch(error){
       // 只承認守門拒絕或執行器明確否決的結束碼。未知錯誤即使事後已閒置也不能放行。
@@ -239,12 +241,9 @@ export function openSshBackend(sitePath){
     reservations=createPersonalReservations({path:config.pending,root:pendingRoot,limit:config.parallel??1,nodes:[...config.nodes.keys()]});
   }
   const hold=()=>observeOnly?cutoverRequired:reservations.hold();
-  async function managedGate(node,options){
+  async function localGate(){
     if((await Promise.all([8765,8792,8875,8897].map(portOccupied))).some(Boolean)) throw fail('FORMAL_STATE_NEEDS_CHECK');
-    if(config.fenced){
-      await run(node,machineGate(node)+residentGate(node),options);
-      return;
-    }
+    if(config.fenced) return;
     assertPinned(managed);
     if(readdirSync(managed.path).some(name=>name.startsWith('terminal-active-')||name==='workbench-v04.sqlite-journal'))
       throw fail('FORMAL_RESOURCE_HOLD');
@@ -252,6 +251,18 @@ export function openSshBackend(sitePath){
       if(snapshotFile(join(managed.path,name),512*1024*1024).sha256!==config.baseline[name]) throw fail('FORMAL_STATE_CHANGED');
     assertPinned(legacy);
     if(readJson(legacy.path).value.mode!=='read-only') throw fail('FORMAL_STATE_NEEDS_CHECK');
+  }
+
+  const checkAuthority=(node,options)=>run(node,machineGate(node)+residentGate(node),options);
+  async function managedGate(node,options){
+    await localGate();
+    if(config.fenced) await checkAuthority(node,options);
+  }
+
+  async function admitReserved(){
+    // 持有本機保留後再作最後核對，避免查詢期間插入同機盤點或使用已失效的資格。
+    await localGate();
+    if(hold()) throw fail('PERSONAL_PENDING_HOLD');
   }
 
   function checkTrust(){
@@ -428,7 +439,7 @@ export function openSshBackend(sitePath){
     const verify=machineGate(node)+residentGate(node)+guard;
     while(polling) await polling;
     try{
-      return await changeReservedModel(reservations,{device:id,action,digest},
+      return await changeReservedModel(reservations,{device:id,action,digest},admitReserved,
         ()=>run(node,verify+privateCommand(node,action,action==='install'?[digest,record.name,record.size]:[digest],seconds),
           {input,timeout:(seconds+25)*1000}),
         options=>run(node,verify,options));
@@ -517,16 +528,7 @@ export function openSshBackend(sitePath){
     if(!fresh.capabilities.includes('completion')||!fresh.modelContext) throw fail('MODEL_CHAT_UNVERIFIED');
     if(context>Math.min(node.maxContext,fresh.modelContext)||maxTokens>node.maxOutput) throw fail('CAPACITY_UNAVAILABLE');
     const required=memoryFloorKiB(fresh.size,context,node.memoryKiB);
-    await managedGate(node);
-    while(polling) await polling;
-    signal?.throwIfAborted();
-    if(gpu&&config.resident){
-      const pool=residentGpuPool(node.machineSha256);
-      if(pool.reason) throw fail(pool.reason);
-    }
-    const release=reservations.reserve({device,model,processor});
-    let clean=false,firstTokenMs=null,usage=null;
-    const start=performance.now();
+    let start,firstTokenMs=null,usage=null;
     const frames=generationFrames(model,{onChunk:fragment=>{
       firstTokenMs??=Math.round(performance.now()-start);
       onChunk(fragment);
@@ -562,7 +564,21 @@ export function openSshBackend(sitePath){
     const work=managedModel?privateCommand(node,'generate',[hash,engineModel,context]):gpu?gpuWork:cpuCommand;
     const dispatch=machineGate(node)+authority+guard+'\n'+work;
     const verify=options=>managedGate(node,options);
+    while(polling) await polling;
+    signal?.throwIfAborted();
+    const release=reservations.reserve({device,model,processor});
+    let clean=true;
     try{
+      // 最後一次遠端權責核對必須早於本機保護埠檢查。未送出工作前的拒絕可直接歸還本次保留。
+      if(config.fenced) await checkAuthority(node);
+      await admitReserved();
+      signal?.throwIfAborted();
+      if(gpu&&config.resident){
+        const pool=residentGpuPool(node.machineSha256);
+        if(pool.reason) throw fail(pool.reason);
+      }
+      start=performance.now();
+      clean=false;
       let terminal;
       try{
         await run(node,dispatch,{input:JSON.stringify({model:engineModel,messages,stream:true,truncate:false,shift:false,
