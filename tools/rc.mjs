@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { IDENTIFIER, SHA256, TOKEN_SCOPES, validateConfig, validateNode, validateTokens } from './config.mjs';
 import { digest, readJson, replaceJson, snapshotFile, writeNewJson } from './files.mjs';
 import { absoluteLocalPath, acquireInstallationLock, acquireRecoveryLock, assertPinned, assertPrivateInstallation,
-  containedIn, createPrivateRoot, fileIdentity, installationStorageScope, lockFileName, pinPath, recoveryLockName } from './lock.mjs';
-import { installationId, marker, verifyInstallationManifest, writeInstallationManifest } from './manifest.mjs';
+  containedIn, createPrivateRoot, installationStorageScope, lockFileName, pinPath, recoveryLockName } from './lock.mjs';
+import { boundLock, installationId, marker, verifyInstallationManifest, writeInstallationManifest } from './manifest.mjs';
 import { FILE_LIMIT, inspectDatabases, inventoryData, storageSealName } from './storage.mjs';
 
 import {migratePersonalDatabase} from '../src/personal-store.mjs';
@@ -303,20 +303,6 @@ function uninstall(installation, apply) {
       snapshotFile(retired, 1_048_576).sha256 !== config.sha256) throw new Error('CONFIG_CHANGED_DURING_UNINSTALL');
   unlinkSync(config.pin.path);
   return result;
-}
-
-function boundLock(installation) {
-  const lock = readJson(join(installation.root, lockFileName));
-  const record = lock.value;
-  const identity = installation.manifest.value;
-  if (!record || Object.keys(record).length !== 8 || record.version !== 1 || record.kind !== 'INSTALLATION' ||
-      !Number.isInteger(record.pid) || record.pid <= 0 || record.pid > 0x7fffffff ||
-      record.rootIdentity !== identity.rootIdentity || record.dataIdentity !== identity.dataIdentity ||
-      record.configIdentity !== fileIdentity(installation.config.pin.id) ||
-      record.manifestIdentity !== identity.manifestIdentity || record.lockIdentity !== fileIdentity(lock.pin.id)) {
-    throw new Error('LOCK_IDENTITY_UNVERIFIED');
-  }
-  return lock;
 }
 
 function ownerExited(pid) {

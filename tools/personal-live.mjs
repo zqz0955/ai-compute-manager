@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {startService} from '../server.mjs';
 import {openSshBackend} from '../src/personal-ssh.mjs';
 import {readJson} from './files.mjs';
+import {desktopCommand} from './desktop-control.mjs';
 import {assertPrivateInstallation,createPrivateRoot} from './lock.mjs';
 
 const [action,path,site,option]=process.argv.slice(2);
@@ -16,7 +17,7 @@ try {
     else createPrivateRoot(path);
   } else {
     assertPrivateInstallation(fileURLToPath(new URL('..',import.meta.url)));
-    const options=readJson(path).value;
+    const config=readJson(path),options=config.value;
     if(options.personal!==true||options.mode!=='read-only'||options.port!==8793) die('PERSONAL_CONFIG_REQUIRED');
     if(action==='remote'){
       const scope=new AbortController();
@@ -30,15 +31,7 @@ try {
       const token=readFileSync(0,'utf8').trim();
       if(!/^[A-Za-z0-9_-]{43}$/.test(token)) die('PERSONAL_OPERATOR_TOKEN_INVALID');
       const url='http://127.0.0.1:'+options.port;
-      async function call(path){
-        const reply=await fetch(url+'/acm/v2/'+path,{method:'POST',redirect:'error',
-          headers:{authorization:'Bearer '+token},signal:AbortSignal.timeout(5000)});
-        if(!reply.ok) {
-          const body=await reply.json().catch(()=>null);
-          die(body?.error?.code??'PERSONAL_SERVICE_CHECK_FAILED');
-        }
-        return reply.json();
-      }
+      const call=action=>desktopCommand(config,options.port,action,token);
       if(action==='stop'){
         await call('stop');
         console.log('ACM_PERSONAL_STOPPING');
@@ -71,5 +64,6 @@ try {
 }catch(error){
   const code=[error.code,error.message].find(value=>/^[A-Z][A-Z0-9_]{2,80}$/.test(value??''));
   console.error('ACM_PERSONAL '+(code??'OPERATION_FAILED'));
+  if(code==='PERSONAL_OWNER_UNVERIFIED') console.error('無法核對本機控制器，未傳送憑證。請確認啟動槽及連線埠，使用遠端轉送時請從遠端入口登入。');
   process.exitCode=1;
 }
