@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "AI Compute Manager local API",
-    "version": "2.1.0",
+    "version": "2.2.0-review.1",
     "description": "IPv4 loopback controller with live observations, simulated execution and optional personal Ollama chat. A configured exact private HTTPS origin can reach the personal workspace through a local proxy. Privileged actions and production scheduling remain gated."
   },
   "servers": [
@@ -17,6 +17,13 @@
     }
   ],
   "components": {
+    "parameters": {
+      "HistoryCursor": {
+        "name":"before","in":"query","required":false,
+        "description":"The before value returned by the previous page. Omit to start with the newest entries.",
+        "schema":{"type":"string","format":"uuid"}
+      }
+    },
     "securitySchemes": {
       "BearerAuth": {
         "type": "http",
@@ -90,7 +97,29 @@
           }
         }
       },
+      "PersonalChatRequest": {
+        "type":"object",
+        "description":"Personal text chat. The last role must be user. Total content is limited to 128 KiB of UTF-8. The budget depends on the current model and device.",
+        "required":["model","messages"],
+        "additionalProperties":false,
+        "not":{"required":["max_tokens","max_completion_tokens"]},
+        "if":{"required":["stream_options"]},
+        "then":{"required":["stream"],"properties":{"stream":{"const":true}}},
+        "properties":{
+          "model":{"type":"string","description":"Listed device/model or auto/model ID"},
+          "messages":{"type":"array","minItems":1,"maxItems":64,"items":{"$ref":"#/components/schemas/ChatRequest/properties/messages/items"}},
+          "processor":{"type":"string","enum":["cpu","gpu","auto"],"default":"cpu"},
+          "context":{"type":"integer","enum":[2048,4096,8192,16384,32768]},
+          "max_tokens":{"type":"integer","minimum":1,"maximum":4096},
+          "max_completion_tokens":{"type":"integer","minimum":1,"maximum":4096},
+          "temperature":{"type":"number","minimum":0,"maximum":1,"default":0.2},
+          "top_p":{"type":"number","exclusiveMinimum":0,"maximum":1,"default":0.9},
+          "stream":{"type":"boolean","default":false},
+          "stream_options":{"$ref":"#/components/schemas/ChatRequest/properties/stream_options"}
+        }
+      },
       "ChatRequest": {
+        "description":"Simulation and gated control modes only. For personal mode use PersonalChatRequest.",
         "type": "object",
         "required": [
           "model",
@@ -978,11 +1007,36 @@
         }
       }
     },
+    "/acm/v2/threads": {
+      "get":{
+        "summary":"List personal conversation headers",
+        "x-acm-scope":"personal:read",
+        "parameters":[{"$ref":"#/components/parameters/HistoryCursor"}],
+        "responses":{"200":{"description":"Up to 100 threads and a nullable before cursor"}}
+      },
+      "post":{
+        "summary":"Create a personal conversation",
+        "x-acm-scope":"personal:read",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{
+          "type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","maxLength":160,"description":"At most 160 UTF-8 bytes"}}
+        }}}},
+        "responses":{"201":{"description":"A new thread"}}
+      }
+    },
+    "/acm/v2/tasks": {
+      "get":{
+        "summary":"List personal work without prompts or answers",
+        "x-acm-scope":"personal:read",
+        "parameters":[{"$ref":"#/components/parameters/HistoryCursor"}],
+        "responses":{"200":{"description":"Up to 100 tasks and a nullable before cursor"}}
+      }
+    },
     "/acm/v2/comparisons": {
       "get": {
         "summary":"List saved two-lane comparisons",
         "x-acm-scope":"personal:read",
-        "responses":{"200":{"description":"Saved comparisons with separate left and right thread IDs"}}
+        "parameters":[{"$ref":"#/components/parameters/HistoryCursor"}],
+        "responses":{"200":{"description":"Up to 100 comparisons with left and right thread IDs and a nullable before cursor"}}
       },
       "post": {
         "summary":"Create two persisted conversations for a CPU comparison",
@@ -1064,10 +1118,50 @@
         "responses":{"200":{"description":"Revoked immediately"}}
       }
     },
+    "/v1/acm-preflight": {
+      "post":{
+        "summary":"Estimate a personal chat budget before dispatch",
+        "description":"Reuses chat validation, live admission checks and selection. Creates no job or reservation. Does not increment key usage. Submit the actual request with the same desired parameters.",
+        "x-acm-scope":"personal:run with chat permission",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PersonalChatRequest"}}}},
+        "responses":{
+          "200":{"description":"Point-in-time plan. Token estimates use UTF-8 byte counts and a template allowance.",
+            "content":{"application/json":{"schema":{
+              "type":"object","required":["reserved","device","model","processor","context","max_tokens","estimate","estimated_input_tokens","remaining_input_tokens"],
+              "properties":{
+                "reserved":{"const":false},"device":{"type":"string"},"model":{"type":"string"},"processor":{"enum":["cpu","gpu"]},
+                "context":{"type":"integer"},"max_tokens":{"type":"integer"},"estimate":{"const":"utf8_bytes"},
+                "estimated_input_tokens":{"type":"integer"},"remaining_input_tokens":{"type":"integer","minimum":0}
+              }
+            }}}},
+          "default":{"description":"Input, permission, capacity or availability error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchemaError"}}}}
+        }
+      }
+    },
+    "/v1/acm-request": {
+      "get":{
+        "summary":"Look up a personal chat receipt with its original Idempotency-Key",
+        "description":"Requires the same logical key. Does not return the prompt or answer. A missing receipt does not rule out a request in transit.",
+        "x-acm-scope":"personal:run with chat permission",
+        "parameters":[{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$"}}],
+        "responses":{
+          "200":{"description":"The persisted job state","content":{"application/json":{"schema":{
+            "type":"object","required":["id","model","device","state","createdAt","processor","finishReason","error","usage"],
+            "properties":{
+              "id":{"type":"string","format":"uuid"},"model":{"type":"string"},"device":{"type":"string"},
+              "state":{"enum":["RUNNING","SUCCEEDED","FAILED","HOLD"]},"createdAt":{"type":"integer","description":"Unix time in milliseconds"},
+              "processor":{"type":["string","null"]},"finishReason":{"type":["string","null"]},"error":{"type":["string","null"]},"usage":{"type":["object","null"]}
+            }
+          }}}},
+          "404":{"description":"No receipt visible to this key"},
+          "default":{"description":"Request or permission error"}
+        }
+      }
+    },
     "/v1/acm-connection": {
       "get": {
         "summary":"Check a dedicated API key and inference readiness without running inference",
-        "responses":{"200":{"description":"Connection accepted. Returns the key permissions and inference readiness."},
+        "responses":{"200":{"description":"Connection accepted. Returns permissions, inferenceReady and nullable inferenceReason. No resources are reserved."},
           "401":{"description":"Invalid, expired or revoked key"},"403":{"description":"Dedicated API key required"}}
       }
     },
@@ -1086,7 +1180,7 @@
     "/v1/models": {
       "get": {
         "summary": "List models for the active execution mode",
-        "description":"Personal mode requires personal:run and returns device/model and eligible auto/model IDs.",
+        "description":"Personal mode requires models permission and returns device/model and eligible auto/model IDs, acm_readiness, acm_extensions and acm_limits.",
         "x-acm-scope": "models:run (simulation), personal:run (personal)",
         "parameters": [],
         "responses": {
@@ -1134,14 +1228,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChatRequest"
+                "anyOf":[{"$ref":"#/components/schemas/PersonalChatRequest"},{"$ref":"#/components/schemas/ChatRequest"}]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Confirmed simulated or personal Ollama completion",
+            "description": "A JSON completion or the beginning of an SSE stream. HTTP 200 alone cannot confirm streamed success.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1161,9 +1255,14 @@
                   "type": "string",
                   "format": "uuid"
                 },
-                "description": "Persistent local job identifier"
+                "description": "Persistent local job identifier. A personal request with an Idempotency-Key is tracked under the logical credential ID in the current database."
               }
             }
+          },
+          "409":{
+            "description":"In personal mode REQUEST_ALREADY_ACCEPTED means the same key and identifier already created a job, even if the payload changed. Look up the receipt. Other conflicts may indicate capacity or a resource hold.",
+            "headers":{"X-ACM-Job-Id":{"schema":{"type":"string","format":"uuid"}},"X-Should-Retry":{"schema":{"type":"string","enum":["false"]}}},
+            "content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchemaError"}}}
           },
           "default": {
             "description": "Structured refusal or current work status is unavailable",

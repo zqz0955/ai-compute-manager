@@ -1,4 +1,6 @@
-# ACM V2.0 私人工作區
+# ACM V2 私人工作區
+
+全新審查環境從 [first-run](../README.md#第一次使用) 開始。下方既有桌面名稱只適用先前已安裝的站點。程式與資料槽可分開升級，請勿用正式桌面入口測試候選。
 
 ## 日常操作
 
@@ -38,29 +40,38 @@ $node = (Get-Command node).Source
 
 ## OpenAI 相容 API
 
-Base URL 為 `http://127.0.0.1:8793/v1`。可在線上 API 管理建立專用 Key。使用客戶端所需的最小權限，模型選擇使用完整設備／模型 ID。可先用同頁連線測試核對 Key，或呼叫 `GET /v1/acm-connection`。
+從 API 管理複製實際的 Base URL 與完整模型 ID。預設桌面轉送為 `http://127.0.0.1:8793/v1`。以專用的聊天 Key 執行以下範例。預先在本機私密環境設定 `ACM_BASE_URL`、`ACM_MODEL` 與 `ACM_API_KEY`。先用同頁連線測試核對 Key，或呼叫 `GET /v1/acm-connection`。2.2 審查版另支援[容量預檢與斷線查詢](API.md#預檢與斷線後查詢)。
 
 ~~~python
 import os
+import httpx
+import uuid
 from openai import OpenAI
 
 with OpenAI(
-    base_url="http://127.0.0.1:8793/v1",
+    base_url=os.environ["ACM_BASE_URL"],
     api_key=os.environ["ACM_API_KEY"],
+    http_client=httpx.Client(trust_env=False, follow_redirects=False),
     max_retries=0,
-    timeout=275,
+    timeout=330,
 ) as api:
-    model = api.models.list().data[0].id
+    request_id = str(uuid.uuid4())
+    print(request_id, flush=True)
     stream = api.chat.completions.create(
-        model=model,
+        model=os.environ["ACM_MODEL"],
+        extra_headers={"Idempotency-Key": request_id},
         messages=[{"role": "user", "content": "請用一句話解釋什麼是 Jetson。"}],
         max_completion_tokens=48,
         stream=True,
         stream_options={"include_usage": True},
     )
+    finished = False
     for event in stream:
         if event.choices:
+            finished |= event.choices[0].finish_reason is not None
             print(event.choices[0].delta.content or "", end="", flush=True)
+    if not finished:
+        raise RuntimeError("Missing terminal result. Check the request ID before retrying.")
 ~~~
 
 支援純文字 system、user、assistant 訊息、temperature 0 到 1、top_p、max_tokens 或 max_completion_tokens，以及 ACM 的 context 與 processor 參數、非串流及 SSE。processor 可傳 cpu、gpu 或 auto，API 未指定時使用 CPU。真正使用的模式在 X-ACM-Processor 和回應的 acm_processor。串流完成事件代表 Ollama 提供終態、駐留核對與本機工作寫入成功。工具呼叫、圖片、Responses API 與 embeddings 超出候選接口範圍。[OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat) · [Ollama Chat](https://docs.ollama.com/api/chat)

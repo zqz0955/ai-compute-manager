@@ -1,5 +1,11 @@
 # 已知限制
 
+## 2.2.0-review.1
+
+此候選未取代 2.1.0。隔離測試涵蓋安裝、資料、API、瀏覽器及設備協定，尚需在維護時段驗收真實推論、實際模型傳輸、桌面轉送、ARM64 服務與回復。工作收據不保存 API 回答。容量預檢不鎖定資源。安全證據不完整時仍需人工核對。[驗收範圍](docs/V2.2-REVIEW.md)
+
+This local review build has no new hardware qualification. Chat receipts contain no answer text. Capacity checks do not reserve a device. A lost terminal or ambiguous cleanup can still require manual intervention. [Review guide](docs/V2.2-REVIEW.md#english-operator-guide)
+
 V2 個人 GPU 的參考配置為 Orin NX 與指定摘要的 Qwen3.5 2B。一次工作須取得完成幀、實際 offload、空駐留、引擎退出及記憶體回收證據。同機 Linux 控制器在頁池容量不足或讀值未知時提供 CPU。Nano A GPU、Intel GPU 及產品級 GPU 硬性記憶體隔離各自待驗。手機私人 HTTPS 須在使用者自己的私人網路和手機上驗收。 [環境與相容性](docs/COMPATIBILITY.md)
 
 Personal GPU support covers the verified NX hardware and pinned Qwen model. A cold or unreadable driver pool leaves CPU available. Nano A GPU, Intel GPU and hard GPU memory isolation require separate qualification. Private mobile HTTPS requires an actual device and a trusted private endpoint.

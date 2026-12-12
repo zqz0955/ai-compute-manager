@@ -1,4 +1,4 @@
-# AI Compute Manager v2.1.0
+# AI Compute Manager v2.2.0-review.1
 
 ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
 
@@ -6,20 +6,31 @@ ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可�
 
 在工作區的 **API 管理** 可線上建立、輪替與撤銷 Key，設定名稱、1～720 小時效期及模型讀取／聊天權限。連線測試、模型 ID 和串接範例都在同一頁。
 
-2.1 將推論 Key 用量移至個人 SQLite，合併設備的模型清單與駐留盤點，並在每批串流送出前核對憑證。升級前請建立 2.0 冷備份。回滾時先完整保存 2.1 的新資料，使用 2.0 冷備份還原至新位置並重新簽發憑證。 [安裝與回滾](docs/INSTALL.md)
+**本機審查版，公開穩定基準為 v2.1.0。** 本版加入首次啟動與唯讀設備接入、聊天容量預檢、同一 API Key 的重送保護、早期對話和任務分頁，以及中斷後的模型分層續傳。沿用個人資料庫 schema 4。正式硬體支援以通過驗收的版本與站點為準。[變更與驗證範圍](docs/V2.2-REVIEW.md)
 
-## Windows 開始使用
+## 第一次使用
 
-1. 從 [GitHub Releases](https://github.com/zqz0955/ai-compute-manager/releases) 下載版本與 SHA-256，核對後解開到新的私有程式目錄。先準備已驗證的 Node.js 24.22.3。
-2. 執行下方指令。服務只監聽 IPv4 loopback，工作區預設為 http://127.0.0.1:8793/personal。
-3. 已配置的安裝可從桌面啟動、取得登入憑證與另外簽發 API 憑證。新站點先依操作文件核對 SSH、Ollama 模型摘要與安全基線，再加入推論設備。
+`check-target` 只讀取父層權限，不建立檔案。若預設位置不符合政策，改用其他已核准的本機私有位置，勿停用權限檢查。既有槽請使用下方的再次啟動指令。
+
+將已核對摘要的來源解到新的受保護目錄。使用已驗證的 Node.js 24.22.3，不需安裝 npm 套件。從程式目錄，在私人終端機選一種方式執行。資料目錄必須全新，父目錄僅限本人或系統管理者寫入。
 
 ~~~powershell
-$root = Join-Path $env:LOCALAPPDATA 'ACM-Personal-V2'
-$node = (Get-Command node).Source
-.\tools\personal-windows.ps1 -Action Start -Root $root -Node $node
+# Windows PowerShell
+$slot = Join-Path $env:LOCALAPPDATA 'ACM-Review-2.2'
+node tools/rc.mjs check-target $slot
+if ($LASTEXITCODE -eq 0) { node tools/rc.mjs first-run $slot }
 ~~~
 
+~~~sh
+# Linux
+slot="$HOME/ACM-Review-2.2"
+node tools/rc.mjs check-target "$slot" && node tools/rc.mjs first-run "$slot"
+~~~
+
+開啟終端顯示的本機網址。貼上只顯示一次、24 小時有效的工作區登入憑證。這是獨立的新工作區，可先查看本機監控，在「API 管理」建立專用 Key。未設定合格站點時無法推論。按 Ctrl+C 正常停止。再次使用請執行 `node server.mjs --config "$slot/config.json"`，並以這次顯示的網址登入。
+
+- [加入第一台唯讀設備、簽發憑證及確認能否推論](docs/V2.2-REVIEW.md#加入唯讀設備)
+- [安裝與資料回滾](docs/INSTALL.md) · [已發布的穩定版本](https://github.com/zqz0955/ai-compute-manager/releases)
 - [登入、設備、對話、私人 SSH 轉送及備份回滾](docs/V2-OPERATIONS.md)
 - [工作區與 V1 對照](docs/V2-WORKSPACE.md) · [API 與 OpenAPI](docs/API.md) · [架構](docs/ARCHITECTURE.md) · [支援矩陣](docs/COMPATIBILITY.md)
 - [私人模型庫與驗證安裝](docs/V2-MODEL-LIBRARY.md)

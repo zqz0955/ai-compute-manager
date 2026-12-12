@@ -1,4 +1,6 @@
-# ACM V2.0 Linux ARM64 控制器
+# ACM V2 Linux 常駐控制器
+
+首次使用可先[啟動前景工作區](../README.md#第一次使用)，再[建立僅監控的站點](V2.2-REVIEW.md#加入唯讀設備)。本頁涉及系統安裝與派送權交接的指令只適用核准的維護時段。歷史部署量測不代表審查版已取得同樣資格。
 
 安裝工具可核對官方 Node.js 24.22.3 的 Linux ARM64 與 x86-64 發行檔。請選用符合 `uname -m` 的 `tar.xz`。下文的 Orin 實機驗收適用 ARM64。 [Node.js 發行檔及簽章摘要](https://nodejs.org/en/blog/release/v24.22.3)
 

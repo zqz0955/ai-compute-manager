@@ -1,10 +1,10 @@
 # 本機 API
 
-V2.0 個人模式在 8793 提供真實 `GET /v1/models` 與 `POST /v1/chat/completions`，使用 `personal:run` 及 `device/model` 或 `auto/model` 識別。請查看 `X-ACM-Device`、`X-ACM-Processor` 及 `X-ACM-Job-Id` 回應標頭。[個人 API 契約與範例](V2-OPERATIONS.md#openai-相容-api)
+V2 個人模式使用啟動畫面或 API 管理頁顯示的 Base URL。已接入的站點提供真實 `GET /v1/models` 與 `POST /v1/chat/completions`，使用專用 API Key 及 `device/model` 或 `auto/model` 識別。回應標頭包含 `X-ACM-Device`、`X-ACM-Processor` 及 `X-ACM-Job-Id`。[個人 API 契約與範例](V2-OPERATIONS.md#openai-相容-api)
 
 `LEGACY_KERNEL_BOUNDED_CPU_V1` 僅供固定隔離准入工具使用，沒有新增公開 API 或一般安裝模式。模型 scope 不授予該資格。模式、終態、記憶體證據、R1 release 和產品提交均須同次綁定；不完整／事件異常時保持持久 HOLD。原 R1 精確模式與只讀拒絕不變。
 
-使用本次啟動畫面 ACM_LISTEN 顯示的 IPv4 loopback 埠。預設位址為 http://127.0.0.1:8787。傳送 Authorization: Bearer 與本機分配給該客戶端的憑證。跟隨轉址、啟用 CORS、把憑證放進網址及傳給其他來源都超出此契約。[OpenAPI](openapi.json)
+一般管理服務預設使用 IPv4 loopback 的 8787，手動個人安裝預設 8793，`first-run` 使用動態埠。以 Authorization Bearer 傳送本機配發的憑證。禁止跟隨轉址、把憑證放進網址或傳給其他來源。[OpenAPI](openapi.json)
 
 ## 個人 API Key
 
@@ -26,7 +26,9 @@ When a model includes `acm_gpu`, check `available` before using its budgets. The
 
 ## 個人 Chat Completions 請求預算
 
-個人 `POST /v1/chat/completions` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB。個人 CPU 路徑的設定上限為 32,768 Context 與 4,096 輸出。實際額度依設備設定、模型 metadata、目前可用記憶體及訊息長度決定。工作區每則訊息上限為 32 KiB。
+2.2 審查版的 `GET /v1/models` 提供 `acm_extensions` 和 `acm_readiness`。後者與連線測試均回報 `inferenceReady` 及 `inferenceReason`。只有讀模型權限的 Key 可以取得清單，但不能啟動聊天。預檢需要聊天權限。它使用下列相同的傳輸、輸入和容量檢查。
+
+個人 `POST /v1/chat/completions` 及 `POST /v1/acm-preflight` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB。個人 CPU 路徑的設定上限為 32,768 Context 與 4,096 輸出。實際額度依設備設定、模型 metadata、目前可用記憶體及訊息長度決定。工作區每則訊息上限為 32 KiB。
 
 使用 `processor: "auto"` 會分別評估 CPU 與 GPU 的預算，優先保留已完成的多輪內容。明確指定的 Context 或輸出上限必須完整被設備接受，超出設備預算回報 `409 CAPACITY_UNAVAILABLE`。單次生成的保存回應另受位元組上限保護。Linux NX 個人 GPU 只提供有獨立資格的模型、權限與資產組合。 [個人 GPU 操作](V2-LINUX-CONTROLLER.md#nx-個人-gpu)
 
@@ -34,7 +36,22 @@ When a model includes `acm_gpu`, check `available` before using its budgets. The
 
 稽核只記 request ID、固定路由、狀態及數值分類。客戶端應保留 request ID 與診斷欄，避免在共用紀錄保存明文 Key 或分析內容。
 
-## 權限與路由
+## 預檢與斷線後查詢
+
+兩個擴充端點都限個人模式的聊天權限。預檢與查詢不增加 Key 用量，仍遵守認證與請求頻率上限。
+
+1. `POST /v1/acm-preflight` 傳送與實際聊天相同的 JSON。傳回當下選定的 `model`、`device`、`processor`、`context`、`max_tokens` 及依 UTF-8 位元組估計的 `estimated_input_tokens` 與 `remaining_input_tokens`。`reserved: false` 表示未建立工作，真正送出時會重新判斷。
+2. 每個獨立聊天請求先產生一個不可猜測、不含個資的識別，例如 UUID，並保留至結果確認。將其置於選用的 `Idempotency-Key` 標頭。接受 1～96 個 ASCII 字元，首字元為英數，其餘可含 `.`、`_`、`:` 和 `-`。未帶標頭時，每次送出都可成為新工作。
+3. 在同一個人資料庫與同一個邏輯 Key 下，已受理的識別再次送出會得到 `409 REQUEST_ALREADY_ACCEPTED`、原 `X-ACM-Job-Id` 及 `X-Should-Retry: false`。改變模型或內容仍會被拒絕。這項保護涵蓋受理後的失敗及取消。格式與容量檢查尚未受理的請求不會佔用識別。
+4. 斷線後，用同一個 Key 和同一標頭 `GET /v1/acm-request`。回應含工作 ID、設備、模型、狀態、錯誤和可取得的用量，不保存 API 問答原文，也無法補發遺失的串流文字。404 僅表示本次查無收據。請等待或以**相同**識別重送，勿直接換新識別。輪替可保留原邏輯 Key，撤銷後不可查。更換資料庫、憑證身分或退回舊版時必須另行核對。
+
+[Python 用法與支援範圍](V2.2-REVIEW.md#python-client)
+
+## 工作區歷史
+
+以登入憑證的 `personal:read` 存取 `GET /acm/v2/threads`、`GET /acm/v2/comparisons`、`GET /acm/v2/tasks`。各回傳同名陣列，最新在前，每次至多 100 筆。將回傳的 `before` 當作下一頁唯一查詢參數。值為 null 時已讀完。工作摘要不含問答原文。工作區效能彙整以最新 100 筆為範圍。
+
+## 受控管理與模擬的權限及路由
 
 | 方法與路由 | Scope | 行為 |
 |---|---|---|
@@ -57,7 +74,7 @@ When a model includes `acm_gpu`, check `available` before using its budgets. The
 
 既有八個管理讀取路由保留 requestId、data、error 的回應框架。來源明示 SIMULATION、CONFIGURED_ONLY、WINDOWS_LOCAL、JETSON_AGENT 或 V06_V07_BRIDGE。總覽可另以 OBSERVED 或 MIXED 彙整新鮮觀測。jobs/duals 的 coverage 為 LOCAL_RECENT 或 LOCAL_AND_ARCHIVED。V1 使用自己的資料來源，V0.7 bridge 的 sourceStatus、historySource 及 LATEST_UPSTREAM_PAGE 不適用。legacy 兩個工作清單皆為快照，不提供跨頁 before。
 
-## 推論請求
+## 受控工作與模擬推論請求
 
 Chat 接受 model、messages、max_tokens 或 max_completion_tokens、stream、stream_options。messages 為 1–32 筆，角色限 system、user、assistant，最後一筆為 user。各內容必須是非空字串。Completion 使用 prompt。stream_options 只接受 include_usage 布林值，且 stream 必須為 true。未知欄位回 400。
 
@@ -65,7 +82,7 @@ Chat 接受 model、messages、max_tokens 或 max_completion_tokens、stream、s
 
 預覽的 Context 預算按 UTF-8 內容與序列化開銷保守限制，max_tokens 也受模型規格約束。同步回應包含 usage、choices、finish_reason 及 acm_source。SSE 在工作期間即時傳出 acm_provisional 片段。等簽章終態及資源證據提交後才送出 finish_reason、可選正式用量及 [DONE]。中途拒絕或終態不明回 SSE error 並結束。客戶端應把未完成片段當成預覽，依工作識別查詢最終狀態。一般服務仍只有合成可執行。
 
-## 狀態、限制與錯誤
+## 受控管理的狀態、限制與錯誤
 
 - 服務入口僅接受 IPv4 loopback 與自身 Host／Origin。要求 UTF-8 JSON，HTTP header 上限 8 KiB、body 64 KiB、response 256 KiB、同步等待 90 秒。每分鐘與同時請求上限在本機運作。
 - 未登入或過期使用 401。缺 scope、來源不符、推論停用使用 403。工作歸屬不符對一般工作 Token 回 404。超界回 413，頻率或並行限制回 429，工作等待超時回 504。

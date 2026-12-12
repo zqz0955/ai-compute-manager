@@ -1,6 +1,8 @@
 # 私人模型庫
 
-RC6 新增從 Ollama 官方 Registry 下載與驗證完整模型。工作區擁有者可核對名稱、大小與 manifest SHA-256，再確認下載、查看進度、取消、接續或移除所選的私人副本。正式設備上的共用 Ollama 模型與推論資格仍由原設備守門管理。
+工作區擁有者可從 Ollama 官方 Registry 核對名稱、大小與 manifest SHA-256，再確認下載、查看進度、取消、接續或移除所選的私人副本。正式設備上的共用 Ollama 模型與推論資格仍由原設備守門管理。
+
+2.2 審查版在取消或連線中斷後保留已存位元組。再核對相同 manifest 並確認接續時，先重新讀取前綴計算雜湊，要求剩餘範圍。伺服器若傳回完整內容，通過標頭核對後從該層的開頭重新寫入。範圍不符時拒絕拼接。雜湊不符的分段不會安裝，其他已驗證層保留。已存大小含未完成部分，無法代表整體已通過驗證。
 
 ## 啟用與使用
 
@@ -17,6 +19,8 @@ RC6 新增從 Ollama 官方 Registry 下載與驗證完整模型。工作區擁�
 已設定的模型庫若無法開啟，容量預檢會顯示與模型庫相同的原因。設備上已安裝的模型仍可辨識，共用模型照常核對設備磁區。修復目錄、權限或鎖定問題後，正常重啟個人服務，再重新執行預檢。
 
 ## English
+
+After an interruption, confirm the same manifest again. ACM rehashes the partial file and checks the [Content-Range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.4) before appending. A valid full response restarts that layer. A wrong range or digest cannot publish a layer. Saved bytes include unverified progress. Registry behavior may vary.
 
 Stop the personal service and run `node tools/rc.mjs model-library <installation> <private-library>`. Change the default 3 GiB per model, 8 GiB total and 16 entries through `model-library-capacity <installation> <model-GiB> <total-GiB> <entries>`. Restart and use **Model Center → Private Model Library** to review the size, license and manifest digest. The downloader accepts exact tags from the official Ollama Library registry. A resumed download retains verified layers. Confirm **Install to** for a provisioned device once the download is ready.
 
