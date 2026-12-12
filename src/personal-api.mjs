@@ -1,7 +1,8 @@
 import {randomBytes} from 'node:crypto';
+import {digest} from '../tools/files.mjs';
 import {fail,publicError} from './api-error.mjs';
 import {contexts,maximumOutput,maximumPromptBytes,maximumStoredOutput,maximumApiTextBytes,maximumApiMessages,contextBaseOverhead,contextMessageOverhead,personalModelId,memoryFloorKiB} from './personal-limits.mjs';
-import {complete,createCompletionStream,hasKeys,personalBodyLimit} from './inference-http.mjs';
+import {complete,createCompletionStream,hasKeys,personalBodyLimit,preflightPath,requestIdPattern} from './inference-http.mjs';
 import {placePersonal} from './personal-placement.mjs';
 import {createCatalog} from './model-catalog.mjs';
 import {modelLibraryLimits} from './model-library.mjs';
@@ -11,6 +12,13 @@ const dualPath='/acm/v2/comparisons';
 const historyPaths=new Map([['/acm/v2/tasks','tasks'],[dualPath,'comparisons'],['/acm/v2/threads','threads']]);
 const catalogPath='/acm/v2/model-catalog/';
 const cancelPath=/^\/acm\/v2\/jobs\/([0-9a-f-]{36})\/cancel$/;
+const receiptPath='/v1/acm-request';
+function requestJobId(owner,key){
+  if(typeof key!=='string'||!requestIdPattern.test(key)) throw fail('BAD_REQUEST');
+  // 用邏輯憑證 ID 隔離命名空間，輪替後可查同一筆。UUIDv8 與既有隨機 v4 工作互不重疊。
+  const h=digest(JSON.stringify(['acm:chat:1',owner,key]));
+  return [h.slice(0,8),h.slice(8,12),'8'+h.slice(13,16),'a'+h.slice(17,20),h.slice(20,32)].join('-');
+}
 const devicePattern=/^[a-z][a-z0-9-]{0,23}$/;
 const text=(value,bytes)=>typeof value==='string'&&value.isWellFormed()&&value.trim()&&Buffer.byteLength(value)<=bytes;
 const contextCost=messages=>messages.reduce((sum,row)=>sum+Buffer.byteLength(row.content)+contextMessageOverhead,contextBaseOverhead);
@@ -45,7 +53,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       diskAvailableBytes:freeBytes,diskRequiredBytes,quotaRemainingBytes,
       fitsDisk:freeBytes>=diskRequiredBytes&&quotaRemainingBytes>=size};
   });
-  const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||Boolean(keys&&path==='/v1/acm-connection');
+  const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||
+    path===receiptPath||path===preflightPath||Boolean(keys&&path==='/v1/acm-connection');
   const handle=async({req,res,path,search,token,local,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
     const match=threadPath.exec(path);
     const list=historyPaths.get(path);
@@ -74,6 +83,14 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     }
     if(keys?.owns(path)){
       return keys.handle({req,res,path,token,get,post,requireScope,requireMethod,requireNoBody,json});
+    }
+    const requestKey=req.headers['idempotency-key'];
+    if(path===receiptPath){
+      get('personal:run');
+      permit('chat');
+      const receipt=store.receipt(requestJobId(token.id,requestKey));
+      if(!receipt) throw fail('NOT_FOUND');
+      return json(200,receipt);
     }
     if(path==='/acm/v2/model-library'){
       if(req.method==='GET'){
@@ -298,7 +315,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
           acm_gpu:(choices.find(row=>row.acm_gpu?.available)??choices.find(row=>row.acm_gpu))?.acm_gpu??null});
       recheck();
       keys?.record(token);
-      return json(200,{object:'list',data,acm_limits:{
+      return json(200,{object:'list',data,acm_extensions:{preflight:preflightPath,request_lookup:receiptPath},acm_limits:{
         requestBytes:personalBodyLimit,messageBytes:maximumApiTextBytes,messageCount:maximumApiMessages,
         contextWindows:contexts,contextEstimate:'utf8_bytes',contextBaseOverhead,contextMessageOverhead
       }});
@@ -309,11 +326,20 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       if(!thread) throw fail('NOT_FOUND');
       return json(200,thread);
     }
-    if(!match&&path!=='/v1/chat/completions') throw fail('NOT_FOUND');
+    const preflight=path===preflightPath;
+    if(!match&&path!=='/v1/chat/completions'&&!preflight) throw fail('NOT_FOUND');
     const thread=match?.[1]??null;
     if(thread) requireScope(token,'personal:read');
     else permit('chat');
     const body=await post('personal:run');
+    const id=!thread&&!preflight&&requestKey!==undefined?requestJobId(token.id,requestKey):undefined;
+    function rejectDuplicate(){
+      if(!id||!store.receipt(id)) return;
+      res.setHeader('X-ACM-Job-Id',id);
+      res.setHeader('X-Should-Retry','false');
+      throw fail('REQUEST_ALREADY_ACCEPTED');
+    }
+    rejectDuplicate();
     if(stopping||active.size>=limit) throw fail('BUSY');
     const submitted=thread?null:readApiMessages(body?.messages);
     if(!hasKeys(body,[...params,...(thread?['device','model','content']:['model','messages'])]) ||
@@ -352,6 +378,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     const devices=await backend.devices({refreshGpu:requestedProcessor!=='cpu'});
     if(stopping||thread&&[...active.values()].some(entry=>entry.activity.thread===thread)) throw fail('BUSY');
     recheck();
+    // 設備查詢會讓出事件迴圈。再查一次後直到寫入主鍵與用量交易前不可等待。
+    rejectDuplicate();
     const prior=thread?store.prior(thread):[],priorTurnCosts=[];
     for(let end=prior.length;end>=2;end-=2)
       priorTurnCosts.push(contextCost(prior.slice(end-2,end))-contextBaseOverhead);
@@ -367,8 +395,12 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(estimatedInputTokens+maxTokens>context) throw fail('CONTEXT_LIMIT',{reason:'utf8_context_estimate',
       estimatedInputTokens,contextTokens:context,requestedOutputTokens:maxTokens,availableInputTokens:context-maxTokens});
     if(res.destroyed) return;
+    // 用同一份解析、選擇與容量預算做預檢。這是當下的估算，不占用設備也不建立工作。
+    if(preflight) return json(200,{reserved:false,model:device+'/'+model,device,processor,context,max_tokens:maxTokens,
+      estimate:'utf8_bytes',estimated_input_tokens:estimatedInputTokens,
+      remaining_input_tokens:context-maxTokens-estimatedInputTokens});
     const apiKey=keys?.isApi(token)?token.id:null;
-    const job={...store.begin({thread,device,model,prompt:thread?body.content:null,parameters,apiKey}),model:device+'/'+model,
+    const job={...store.begin({id,thread,device,model,prompt:thread?body.content:null,parameters,apiKey}),model:device+'/'+model,
       source:'PERSONAL_OLLAMA',processor};
     const activity={id:job.id,thread,device,model,processor,startedAt:job.createdAt,fragments:0,resource:null,cancelRequested:false};
     const controller=new AbortController();
@@ -378,6 +410,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       res.setHeader('X-ACM-Processor',processor);
       res.setHeader('X-ACM-Device',device);
       res.setHeader('X-ACM-Job-Id',job.id);
+      if(!thread) res.setHeader('X-Should-Retry','false');
       res.setHeader('X-ACM-Context-Turns',String(contextTurns));
       res.setHeader('X-ACM-Available-Context-Turns',String(priorTurnCosts.length));
       res.setHeader('X-ACM-Context',String(context));

@@ -78,7 +78,7 @@ async function request(path,body,method=body===undefined?'GET':'POST'){
   const response=await fetch(path,{method,headers,cache:'no-store',redirect:'error',...(body===undefined?{}:{body:JSON.stringify(body)})});
   if(!response.ok){
     const data=await response.json().catch(()=>null);
-    throw Error(data?.error?.message??('HTTP '+response.status));
+    throw Object.assign(Error(data?.error?.message??('HTTP '+response.status)),{details:data?.error?.details});
   }
   return response;
 }

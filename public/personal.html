@@ -213,6 +213,7 @@
             <th scope="col">用量</th><th scope="col">操作</th>
           </tr></thead><tbody id="api-key-rows"></tbody></table></div>
           <p id="api-empty" class="muted" hidden>目前沒有 API Key。</p>
+          <p class="muted">簽發或輪替中若關閉此頁，請先核對清單。未取得完整 Key 時，可重新輪替或撤銷該筆。</p>
         </section>
         <section class="panel service-panel" aria-labelledby="api-connect-title">
           <h2 id="api-connect-title">客戶端連線</h2>
@@ -225,18 +226,31 @@
           </form>
           <p id="api-test-result" role="status"></p>
           <p class="muted">測試驗證當前服務、Key 與設備狀態，不啟動推論。Python 範例需要聊天權限，curl 列表需要模型讀取權限。</p>
+          <details id="api-budget">
+            <summary>試算目前模型的輸入與輸出容量</summary>
+            <p class="muted">以工作區權限送出一則使用者訊息，只估算本次容量，不建立工作、不載入模型、不保存文字。</p>
+            <form id="api-budget-form" autocomplete="off">
+              <label>待估算的文字<textarea id="api-budget-content" rows="3" required spellcheck="false"></textarea></label>
+              <div class="view-filters">
+                <label>運算模式<select id="api-budget-mode"><option value="cpu">CPU</option><option value="auto">Auto</option><option value="gpu">GPU</option></select></label>
+                <label>預留輸出<input id="api-budget-output" type="number" min="1" step="1" placeholder="自動"></label>
+                <button id="api-budget-submit" disabled>試算</button>
+              </div>
+            </form>
+            <p id="api-budget-result" role="status"></p>
+          </details>
+          <p class="muted">網路逾時後，用同一把 Key 和原本的 <code>Idempotency-Key</code> 查詢 <code>GET /v1/acm-request</code>。已受理的識別碼不會再推論，收據不含回答。</p>
           <details><summary>Python 串接範例</summary><pre><code id="api-python"></code></pre></details>
           <details><summary>curl 串接範例（Bash）</summary><pre><code id="api-curl"></code></pre></details>
         </section>
         <section class="panel service-panel" aria-labelledby="api-remote-title">
           <h2 id="api-remote-title">從另一台電腦使用</h2>
-          <ol><li>保持 ACM 控制器在線，從 Windows 桌面開啟「私人 SSH 轉送」並取得 Unix socket 路徑。</li>
-            <li>在能透過私人網路登入該 Jetson 的電腦，執行 <code>ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8793:SOCKET user@jetson</code>，代入實際 socket 與受信主機。</li>
-            <li>在該電腦使用同一 Base URL 與獨立 API Key。先測連線，再執行模型請求。轉送與客戶端 SSH 視窗皆需保持開啟。</li></ol>
-          <details><summary>Linux 控制器</summary>
-            <p>由可信私人網路使用已驗證的 SSH 主機別名。</p>
-            <pre><code>ssh -N -T -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8793:127.0.0.1:8793 acm-controller</code></pre>
-            <p>Linux 推論在站點交接通過前維持暫停。相同 Base URL 可用於檢查連線與憑證。</p>
+          <p>Linux 常駐控制器可經私人網路直連。先在客戶端核對 SSH 主機金鑰，再將範例中的 acm-controller 換成受信任的主機別名。</p>
+          <pre><code>ssh -N -T -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8793:127.0.0.1:8793 acm-controller</code></pre>
+          <p>保持 SSH 視窗開啟。在客戶端使用 <code>http://127.0.0.1:8793/v1</code> 和專用 API Key。若控制器或本機使用自訂埠，分別調整右側及左側埠號。</p>
+          <details><summary>舊版 Windows 控制器的 Unix socket 轉送</summary>
+            <p>僅適用於已有此功能的站點。從桌面開啟「私人 SSH 轉送」，將 SOCKET 換成取得的路徑，並代入已驗證的受信主機。</p>
+            <pre><code>ssh -N -T -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8793:SOCKET user@jetson</code></pre>
           </details>
         </section>
       </section>

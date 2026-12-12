@@ -93,6 +93,7 @@ export function openPersonalStore(dir) {
     const addThread=db.prepare('INSERT INTO threads VALUES (?,?,?)');
     const addComparison=db.prepare('INSERT INTO comparisons VALUES (?,?,?,?,?)');
     const addRun=db.prepare("INSERT INTO runs VALUES (?,?,?,?,?,'RUNNING',?,NULL,NULL,NULL,?)");
+    const receipt=db.prepare('SELECT id,device,model,created,state,metrics,error,parameters FROM runs WHERE id=? AND thread IS NULL');
     const finish=db.prepare("UPDATE runs SET state=?,output=CASE WHEN thread IS NULL THEN NULL ELSE ? END,metrics=?,error=? WHERE id=? AND state='RUNNING'");
     const usage=db.prepare('SELECT * FROM key_usage');
     const addUsage=db.prepare(`INSERT INTO key_usage VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -151,8 +152,15 @@ export function openPersonalStore(dir) {
         addThread.run(row.id,row.title,row.created);
         return row;
       },
-      begin:({thread,device,model,prompt,parameters,apiKey})=>{
-        const row={id:randomUUID(),createdAt:Date.now()};
+      receipt:id=>{
+        const row=receipt.get(id);
+        if(!row) return null;
+        const {device,model,created,state,metrics,error,parameters}=project(row);
+        return {id,device,model:device+'/'+model,createdAt:created,state,error,
+          processor:parameters?.processor??null,finishReason:metrics?.finishReason??null,usage:metrics?.usage??null};
+      },
+      begin:({thread,device,model,prompt,parameters,apiKey,id=randomUUID()})=>{
+        const row={id,createdAt:Date.now()};
         withKeyUse(apiKey,row.createdAt,undefined,()=>
           addRun.run(row.id,thread,device,model,row.createdAt,prompt,JSON.stringify(parameters??null)));
         return row;

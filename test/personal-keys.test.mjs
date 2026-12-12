@@ -72,6 +72,8 @@ test('工作區線上簽發、最小權限、用量、輪替與撤銷共用最�
   assert.ok(!JSON.stringify(registry).includes(secret));
   assert.equal((await call('/v1/models',secret)).status,200);
   assert.equal((await call(completion,secret,'POST',sample)).status,403);
+  assert.equal((await call('/v1/acm-request',secret)).status,403);
+  assert.equal((await call('/v1/acm-preflight',secret,'POST',sample)).status,403);
   for(const route of ['/acm/v2/threads','/acm/v2/devices',root]) assert.equal((await call(route,secret)).status,403);
   assert.equal((await call('/acm/v2/stop',secret,'POST')).status,403);
   const connected=await (await call('/v1/acm-connection',secret)).json();
@@ -91,7 +93,7 @@ test('工作區線上簽發、最小權限、用量、輪替與撤銷共用最�
   assert.deepEqual([usage.requests,usage.completed,usage.promptTokens,usage.completionTokens],[1,1,7,3]);
   if(process.env.ACM_RC2_SDK==='1'){
     const receipt=await checkOpenAiClient({base:url,reader:chatKey.secret,runner:former,model:'nx/sample'});
-    assert.deepEqual(receipt.cases,['models','json','chat-sse','scope']);
+    assert.deepEqual(receipt.cases,['models','json','chat-sse','preflight','receipt','scope']);
     t.diagnostic(JSON.stringify(receipt));
   }
 

@@ -122,6 +122,9 @@ tbody tr:last-child td{border-bottom:0}
 .api-table td:last-child button{margin:0 5px 5px 0}
 .api-test{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .api-test input{width:min(100%,340px)}
+#api-budget textarea{display:block;width:100%;resize:vertical}
+#api-budget-output{width:8em}
+#api-budget-result{color:var(--accent-ink);overflow-wrap:anywhere}
 .service-panel pre{overflow:auto;background:var(--soft);border-radius:8px;padding:12px}
 .service-panel li code{overflow-wrap:anywhere}
 dialog{width:min(490px,100% - 28px);padding:22px;border:1px solid var(--line);border-radius:14px;color:var(--ink);background:var(--surface)}

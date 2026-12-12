@@ -5,7 +5,7 @@ import pkg from '../package.json' with {type:'json'};
 import {validatePrivateOrigin} from '../tools/config.mjs';
 import {fail,publicError} from './api-error.mjs';
 import {isQualificationController} from './controller.mjs';
-import {bodyLimit,personalBodyLimit,complete,createCompletionStream,jobView,readJson,requestFor} from './inference-http.mjs';
+import {bodyLimit,personalBodyLimit,preflightPath,complete,createCompletionStream,jobView,readJson,requestFor} from './inference-http.mjs';
 import {createManagementApi,createTokenAuthenticator} from './management.mjs';
 import {dashboardView,legacyViews} from './management-view.mjs';
 
@@ -127,9 +127,9 @@ export function createHttpApp({controller,mode,tokens,verifyRegistry=()=>true,te
         }
         throw fail('CHAT_BASE_URL');
       }
-      const personalChat=personalMode&&path===chatPath;
+      const personalChat=personalMode&&(path===chatPath||path===preflightPath);
       if(personalChat){
-        route=chatPath;
+        route=path;
         requireMethod(req,res,'POST');
       }
       const limit=personalChat?personalBodyLimit:bodyLimit;

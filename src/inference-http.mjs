@@ -3,9 +3,10 @@ import {fail} from './api-error.mjs';
 
 export const bodyLimit=65536;
 export const personalBodyLimit=256*1024;
+export const preflightPath='/v1/acm-preflight';
 const activeStates=new Set(['QUEUED','RUNNING','STOPPING']);
 const roles=new Set(['system','user','assistant']);
-const requestIdPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/;
+export const requestIdPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/;
 
 export function hasKeys(value,keys) {
   return value!==null && typeof value==='object' && !Array.isArray(value) &&

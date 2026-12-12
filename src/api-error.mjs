@@ -14,6 +14,7 @@ const errors = {
   RATE_LIMIT:[429,'超出請求頻率上限'],
   BUSY:[429,'並行作業達上限'], QUEUE_FULL:[429,'工作佇列已滿'], CONFLICT:[409,'工作狀態不允許此操作'],
   REQUEST_CONFLICT:[409,'相同請求識別綁定不同內容'], WORKER_UNAVAILABLE:[503,'沒有合格的執行節點'],
+  REQUEST_ALREADY_ACCEPTED:[409,'此請求識別已受理，請使用相同 Idempotency-Key 查詢 /v1/acm-request'],
   API_KEY_LIMIT:[409,'API Key 數量已達上限'],
   TOKEN_REGISTRY_UNAVAILABLE:[503,'Token 登錄或安裝設定需要重新驗證'],
   READ_TIMEOUT:[504,'等待工作超過上限，請查詢已建立的工作'],

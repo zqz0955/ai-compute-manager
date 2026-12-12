@@ -109,10 +109,36 @@ test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖�
   await find('new-thread').click();await find('prompt').fill('single');await find('send').click();
   await find('messages').getByText('fixture alpha',{exact:true}).waitFor();
   assert.deepEqual(calls.slice(0,2).sort(),['alpha','beta']);assert.equal(calls.length,3);
-  await visit('api');await find('create-api-key').click();
+  await visit('api');
+  await page.locator('#api-budget summary').click();
+  await find('api-budget-content').fill('budget');
+  await find('api-budget-submit').click();
+  await find('api-budget-result').getByText(/198.*4096/).waitFor();
+  assert.equal(calls.length,3);
+  await find('create-api-key').click();
   await find('key-editor-name').fill('offline test');await find('key-editor-submit').click();
   await find('key-secret').waitFor();assert.ok((await find('key-secret').inputValue()).length>0);
   await find('key-secret-done').click();
+  // 已離開的簽發回應不得在另一個編輯視窗呈現。
+  const intercepted=Promise.withResolvers(),resume=Promise.withResolvers();
+  await page.route('**/acm/v2/api-keys',async route=>{
+    if(route.request().method()!=='POST') return route.continue();
+    const response=await route.fetch();
+    intercepted.resolve();
+    await resume.promise;
+    await route.fulfill({response});
+  });
+  await find('create-api-key').click();await find('key-editor-name').fill('before leaving');
+  await find('key-editor-submit').click();
+  try{
+    await intercepted.promise;
+    await page.goBack();await find('chat-page').waitFor();
+    await visit('api');await find('create-api-key').click();
+  }finally{resume.resolve();}
+  await page.waitForFunction(()=>!document.querySelector('#key-editor-submit').disabled);
+  assert.equal(await find('key-reveal').isVisible(),false);
+  assert.equal(await find('key-secret').inputValue(),'');
+  await find('key-edit-cancel').click();
   await find('sign-out').click();await find('login').waitFor();
   assert.equal(await find('key-secret').inputValue(),'');
   assert.equal(await page.locator('#threads button, #task-rows tr').count(),0);

@@ -1,6 +1,7 @@
 """Optional integration fixture for an already installed official OpenAI client."""
 import json
 import sys
+from uuid import uuid4
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,9 +14,12 @@ def main():
     assert bound.scheme == "http" and bound.hostname == "127.0.0.1"
     assert bound.port not in (None, 8875, 8897) and not bound.path
 
+    paths = []
+
     def guard(request):
         assert request.url.scheme == "http" and request.url.host == "127.0.0.1"
         assert request.url.port == bound.port and request.url.path.startswith("/v1/")
+        paths.append(request.url.path)
 
     client = httpx.Client(trust_env=False, follow_redirects=False, timeout=8, event_hooks={"request": [guard]})
     base = config["base"] + "/v1/"
@@ -34,7 +38,25 @@ def main():
         assert any(choice.finish_reason for record in frames for choice in record.choices)
         assert frames[-1].usage.completion_tokens > 0
         assert "".join(choice.delta.content or "" for frame in frames for choice in frame.choices) == reply.choices[0].message.content
-        if "model" not in config:
+        if "model" in config:
+            headers = {"Idempotency-Key": str(uuid4())}
+            auth = {"Authorization": "Bearer " + config["runner"]}
+            body = dict(model=model, messages=messages, max_completion_tokens=24)
+            plan = client.post(base + "acm-preflight", headers=auth, json=body)
+            assert plan.status_code == 200 and plan.json()["max_tokens"] == 24
+            response = api.chat.completions.create(**body, extra_headers=headers)
+            receipt = client.get(base + "acm-request", headers={**auth, **headers})
+            assert receipt.status_code == 200 and receipt.json()["state"] == "SUCCEEDED"
+            assert response.id == "chatcmpl-" + receipt.json()["id"]
+            before = len(paths)
+            try:
+                api.with_options(max_retries=2).chat.completions.create(**body, extra_headers=headers)
+            except openai.ConflictError as error:
+                assert error.status_code == 409 and len(paths) == before + 1
+            else:
+                raise AssertionError("reissued an accepted request")
+            cases.extend(["preflight", "receipt"])
+        else:
             with api.completions.create(model=model, prompt="alpha bravo charlie", max_tokens=24, stream=True) as stream:
                 frames = list(stream)
             assert any(record.model_extra.get("acm_provisional") is True for record in frames)
