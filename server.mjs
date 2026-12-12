@@ -9,7 +9,7 @@ import {createObservationStore} from './src/observation-store.mjs';
 import {createPersonalApi} from './src/personal-api.mjs';
 import {createPersonalKeys} from './src/personal-keys.mjs';
 import {openPersonalStore} from './src/personal-store.mjs';
-import {personalObservation,sshObservation} from './src/personal-observations.mjs';
+import {personalObservation,sshObservation,workspaceSample} from './src/personal-observations.mjs';
 import {fail} from './src/api-error.mjs';
 import {dirname} from 'node:path';
 import {absoluteLocalPath,containedIn} from './tools/lock.mjs';
@@ -103,7 +103,8 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
         resources:async()=>{
           const pinned=personalSamples.length?personalSamples:await site?.devices()??[];
           const existing=new Set(pinned.map(row=>row.id.toLowerCase()));
-          return [...observedResources().filter(row=>!existing.has(row.id.toLowerCase())),...pinned];
+          const now=Date.now();
+          return [...observedResources().filter(row=>!existing.has(row.id.toLowerCase())),...pinned.map(row=>workspaceSample(row,now))];
         },
         generate:(...args)=>{
           if(!site) throw fail('PERSONAL_SITE_UNAVAILABLE');

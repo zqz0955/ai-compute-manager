@@ -33,9 +33,10 @@ async function siteFixture(t){
   const job={device:'node',model,digest:hash,messages:[{role:'user',content:'sample'}],context:2048,maxTokens:32};
   const publicModel={name:model,digest:hash,size:100,details:{context_length:2048},capabilities:['completion']};
   const tags={models:[publicModel]};
-  const peer={owner:authority,portBusy:false,terminal:true,dispatches:0,after:[],checks:0};
+  const peer={owner:authority,portBusy:false,terminal:true,dispatches:0,after:[],checks:0,calls:0};
   let postflight=false;
   const spawn=t.mock.method(childProcess,'spawn',(_exe,args)=>{
+    peer.calls++;
     assert.ok(args.includes('StrictHostKeyChecking=yes'));assert.ok(args.includes('UserKnownHostsFile='+knownHosts));
     const command=args.at(-1);let out='',code=0,diagnostic='';
     if(command.includes('acm-dispatch-fence')){
@@ -54,7 +55,10 @@ async function siteFixture(t){
         if(code===255) diagnostic=peer.diagnostic??'Connection reset by peer';
         if(!code) postflight=false;
       }
-    }else if(command.includes('/proc/stat')) out=JSON.stringify({availableKiB:9000000});
+    }else if(command.includes('/proc/stat')){
+      if(command.includes(' inventory')) out=JSON.stringify({tags:peer.noTags?null:tags,ps:{models:[]}})+'\n';
+      out+=JSON.stringify(peer.noHost?null:{availableKiB:9000000,arch:peer.arch??'x86_64',cpuCores:4})+'\n';
+    }
     else if(command.endsWith(' inventory')) out=JSON.stringify({tags,ps:{models:[]}});
     else if(command.includes('HTTPConnection')) out=JSON.stringify(tags);
     else throw Error('UNEXPECTED_FIXTURE_COMMAND');
@@ -71,6 +75,28 @@ async function siteFixture(t){
   return {peer,job,denied,authority,open:()=>open(saved),reopen:()=>openSshBackend(site),
     monitor:()=>open({version:2,...common,key,nodes:[node]}),unfenced:()=>open({...config,nodes:[{...node,key}]})};
 }
+
+test('單次 SSH 分開處理採樣與模型失敗，不假設所有主機都是 ARM',async t=>{
+  const {peer,monitor}=await siteFixture(t);
+  const site=monitor();
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const [[row]]=await Promise.all([site.resources(),site.devices()]);
+  assert.equal(peer.calls,1);
+  assert.equal(row.platform,'linux-x64');assert.equal(row.metrics.cpuCores,4);
+  assert.equal(row.models.length,1);
+  now+=10000;peer.noTags=true;peer.arch='unknown';
+  const [withoutModels]=await site.resources();
+  assert.equal(withoutModels.status,'ONLINE');assert.equal(withoutModels.modelDataStale,true);
+  assert.equal(withoutModels.platform,'unknown');assert.deepEqual(withoutModels.resident,[]);
+  now+=10000;peer.noTags=false;peer.noHost=true;
+  const [off]=await site.resources();
+  assert.equal(off.status,'STALE');assert.equal(off.models[0].eligible,false);
+  now+=10000;peer.noHost=false;peer.arch='aarch64';
+  const [back]=await site.resources();
+  assert.equal(back.platform,'linux-arm64');assert.equal(back.modelDataStale,false);
+  assert.equal(peer.calls,4);
+});
 
 test('新站點從唯讀盤點到設備排他授權，缺少完成幀跨重啟保留',async t=>{
   const {peer,job,open,monitor,unfenced,reopen,authority,denied}=await siteFixture(t);

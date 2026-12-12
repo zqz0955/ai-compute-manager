@@ -11,6 +11,7 @@ import {fail} from './api-error.mjs';
 import {generationFrames,jsonStream} from './personal-ollama-stream.mjs';
 import {hasKeys} from './inference-http.mjs';
 import {createPersonalReservations} from './personal-reservations.mjs';
+import {staleSample} from './personal-observations.mjs';
 import {residentGpuPool} from './resident-gpu-pool.mjs';
 import {contexts,maximumOutput,memoryFloorKiB,modelAvailability,gpuAvailability,personalModelId} from './personal-limits.mjs';
 
@@ -154,7 +155,8 @@ for path in ("/sys/devices/platform/17000000.gpu/load","/sys/devices/17000000.ga
         value=int(read(path))/10
         if 0<=value<=100: gpu=value; break
     except (OSError, ValueError): pass
-print(json.dumps(dict(cpuPercent=100*(total-delta[3]-delta[4])/total if total>0 and min(delta)>=0 else None,
+print(json.dumps(dict(arch=os.uname().machine,cpuCores=os.cpu_count(),
+    cpuPercent=100*(total-delta[3]-delta[4])/total if total>0 and min(delta)>=0 else None,
     ramBytes=mem["MemTotal"],ramUsedBytes=None if available is None else mem["MemTotal"]-available,
     availableKiB=None if available is None else available//1024,
     swapBytes=mem["SwapTotal"],swapUsedBytes=mem["SwapTotal"]-mem["SwapFree"],
@@ -308,23 +310,31 @@ export function openSshBackend(sitePath){
   }
 
   const modelRows=async(node,pins)=>projectModels(JSON.parse(await run(node,metadataCommand(node,pins))));
-  async function sampleHost(node){
-    const metrics=JSON.parse(await run(node,sampleCommand));
-    return {metrics,sampledAt:Date.now()};
+  function readSample(line){
+    const metrics=JSON.parse(line);
+    if(!metrics||typeof metrics!=='object'||Array.isArray(metrics)) throw fail('CAPACITY_UNKNOWN');
+    const platform=metrics.arch==='aarch64'?'linux-arm64':metrics.arch==='x86_64'?'linux-x64':'unknown';
+    delete metrics.arch;
+    return {platform,metrics,sampledAt:Date.now()};
   }
   async function observe(node){
     const previous=latest?.rows.find(row=>row.id===node.id);
-    // 一次 SSH 取 tags 與 ps，各自保留錯誤；主機量測與派送守門獨立。
-    const inventory=run(node,metadataCommand(node,node.models,11)+' inventory',{timeout:13000}).then(JSON.parse);
+    // 一次唯讀連線、兩行 JSON。分別保留失敗；慢速盤點在前，採樣時間靠近回傳時間。
+    const command=metadataCommand(node,node.models,11)+' inventory || echo null\n'+sampleCommand+' || echo null';
+    const poll=run(node,command,{timeout:14000}).then(output=>{
+      const lines=output.trimEnd().split('\n');
+      if(lines.length!==2) throw fail('OLLAMA_RESPONSE');
+      return lines;
+    });
+    const inventory=poll.then(([line])=>JSON.parse(line));
     const [sample,models,resident,authority,library,gpuAccess]=await Promise.allSettled([
-      sampleHost(node),inventory.then(row=>projectModels(row.tags)),inventory.then(row=>projectModels(row.ps)),
+      poll.then(([,line])=>readSample(line)),inventory.then(row=>projectModels(row?.tags)),inventory.then(row=>projectModels(row?.ps)),
       config.fenced?managedGate(node):null,node.privateModels?privateInventory(node):null,
       config.resident&&node.gpu?run(node,machineGate(node)+residentGate(node)+gpuCommand('check',true)):null
     ]);
-    if(sample.status!=='fulfilled'&&previous?.sampledAt) return {...previous,status:'STALE',ollama:'UNKNOWN',resident:null,dispatchAuthority:'UNKNOWN',
-      modelDataStale:true,models:previous.models.map(row=>({...row,eligible:false,reason:'CAPACITY_UNKNOWN',gpu:null}))};
+    if(sample.status!=='fulfilled'&&previous?.sampledAt) return staleSample(previous);
     const metrics=sample.value?.metrics??null;
-    return {id:node.id,label:node.name,source:'PINNED_SSH',sampledAt:sample.value?.sampledAt??null,
+    return {id:node.id,label:node.name,source:'PINNED_SSH',platform:sample.value?.platform??'unknown',sampledAt:sample.value?.sampledAt??null,
       status:metrics?'ONLINE':'UNKNOWN',metrics,
       inventorySampledAt:models.status==='fulfilled'?Date.now():previous?.inventorySampledAt??null,
       dispatchAuthority:observeOnly?'MONITOR_ONLY':config.legacy?'CHECK_ON_DISPATCH':authority.status==='fulfilled'?'VERIFIED':'UNVERIFIED',
@@ -409,8 +419,9 @@ export function openSshBackend(sitePath){
     return Promise.all([...config.nodes.values()].map(async node=>{
       const previous=latest?.rows.find(row=>row.id===node.id);
       let sample;
-      try{sample=await sampleHost(node);}catch{}
+      try{sample=readSample(await run(node,sampleCommand));}catch{}
       return {...previous,id:node.id,label:node.name,source:'PINNED_SSH',status:sample?'ONLINE':previous?.sampledAt?'STALE':'UNKNOWN',
+        platform:sample?.platform??previous?.platform??'unknown',
         sampledAt:sample?.sampledAt??previous?.sampledAt??null,metrics:sample?.metrics??null,
         ollama:previous?.ollama??'UNKNOWN',models:previous?.models??[],resident:null,modelDataStale:true};
     }));

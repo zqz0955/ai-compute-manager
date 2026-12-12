@@ -3,7 +3,7 @@ import {jobView} from './inference-http.mjs';
 const sampleFields=['cpuPercent','gpuPercent','gpuUsedBytes','ramUsedBytes','swapUsedBytes','diskUsedBytes','temperatureC','sampledAt'];
 const metric=(row,key)=>Number.isFinite(row?.[key])?row[key]:null;
 const kiB=(value)=>Number.isFinite(value)?Math.floor(value/1024):null;
-const fresh=(at,now)=>Number.isFinite(at) && now-at<=15000 && at<=now+1000;
+export const sampleIsFresh=(at,now)=>Number.isFinite(at) && now-at<=15000 && at<=now+1000;
 
 export const observedSources=Object.freeze(['WINDOWS_LOCAL','LINUX_LOCAL','JETSON_AGENT','V06_V07_BRIDGE','PINNED_SSH']);
 const isObserved=node=>observedSources.includes(node.source);
@@ -17,7 +17,7 @@ function sampled(node,now) {
 export function publicNode(node,now=Date.now()) {
   const sample=sampled(node,now);
   const observed=isObserved(node);
-  const verified=!node.observationExpired&&fresh(sample.sampledAt,now);
+  const verified=!node.observationExpired&&sampleIsFresh(sample.sampledAt,now);
   const source=observed?node.source:node.simulated?'SIMULATION':'CONFIGURED_ONLY';
   const {id,name,platform,status,availability,aliases,gpu,cpuCores,gpuBytes,ramBytes,swapBytes,diskBytes,models,resident}=node;
   return {id,name,platform,status:observed&&!verified?'UNKNOWN':status,availability,aliases,gpu,cpuCores,gpuBytes,

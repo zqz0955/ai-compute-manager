@@ -17,7 +17,7 @@ const labels = {
   QUEUED: '排隊', RUNNING: '執行中', STOPPING: '收尾中', SUCCEEDED: '完成',
   FAILED: '失敗', CANCELLED: '取消', INTERRUPTED: '結果不明', TIMED_OUT: '逾時', REJECTED: '拒絕',
 };
-const platforms = { 'orin-nano': 'Orin Nano', 'orin-nx': 'Orin NX', agx: 'AGX', 'dgx-spark': 'DGX Spark', linux: 'Linux', 'linux-arm64':'Linux ARM64', windows: 'Windows 本機' };
+const platforms = { 'orin-nano': 'Orin Nano', 'orin-nx': 'Orin NX', agx: 'AGX', 'dgx-spark': 'DGX Spark', linux: 'Linux', 'linux-arm64':'Linux ARM64', 'linux-x64':'Linux x86-64', unknown:'未知平台', windows: 'Windows 本機' };
 const gateLabels = { inference: '推論', cleanup: '實機清理', hardware: '實機', gpu: 'GPU', remoteAccess: '遠端存取' };
 const placementReasons = {
   READ_ONLY_MODE: '唯讀模式禁止派送', OBSERVATION_NOT_EXECUTION_QUALIFICATION: '觀測資料不授予執行資格',

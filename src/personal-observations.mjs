@@ -1,9 +1,19 @@
-import {publicNode} from './management-view.mjs';
+import {publicNode,sampleIsFresh} from './management-view.mjs';
+
+export function staleSample(row){
+  return {...row,status:'STALE',metrics:null,ollama:'UNKNOWN',resident:null,dispatchAuthority:'UNKNOWN',
+    modelDataStale:true,privateModels:null,
+    models:row.models.map(model=>({...model,eligible:false,reason:'CAPACITY_UNKNOWN',gpu:null}))};
+}
+
+export function workspaceSample(row,now){
+  return row.status==='ONLINE'&&!sampleIsFresh(row.sampledAt,now)?staleSample(row):row;
+}
 
 export function sshObservation(row){
-  return {id:row.id,name:row.label,platform:'linux-arm64',source:'PINNED_SSH',
+  return {id:row.id,name:row.label,platform:row.platform??'unknown',source:'PINNED_SSH',
     status:row.status,identityVerified:row.status==='ONLINE',availability:'UNVERIFIED',aliases:[],
-    gpu:{state:'UNKNOWN'},cpuCores:null,gpuBytes:null,metrics:{...row.metrics,sampledAt:row.sampledAt},
+    gpu:{state:'UNKNOWN'},cpuCores:row.metrics?.cpuCores??null,gpuBytes:null,metrics:{...row.metrics,sampledAt:row.sampledAt},
     ramBytes:row.metrics?.ramBytes??null,swapBytes:row.metrics?.swapBytes??null,diskBytes:row.metrics?.diskBytes??null,
     models:row.modelDataStale||row.ollama!=='ONLINE'?null:row.models.map(model=>({
       id:model.name,digest:model.digest,sizeBytes:model.size,context:model.modelContext,device:'cpu'

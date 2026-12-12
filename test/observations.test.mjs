@@ -12,6 +12,7 @@ import {signAgentSnapshot} from '../agent/protocol.mjs';
 import {projectLegacyTelemetry} from '../src/legacy-telemetry.mjs';
 import {createLocalMonitor} from '../src/local-monitor.mjs';
 import {publicNode} from '../src/management-view.mjs';
+import * as personalViews from '../src/personal-observations.mjs';
 import {createObservationStore} from '../src/observation-store.mjs';
 import {openTelemetry} from '../src/telemetry.mjs';
 import {createPinnedLegacyObserver} from '../src/legacy-capture-auth.mjs';
@@ -243,6 +244,26 @@ test('接收後以單調時間判斷過期，時鐘回校不使樣本復活',()=
   assert.equal(publicNode(store.nodes()[0],epoch).freshness,'STALE');
   epoch+=1000;
   assert.equal(publicNode(store.nodes()[0],epoch).metrics.cpuPercent,null);
+});
+
+test('SSH 快取逾時時停用兩個介面的即時數字與推論指示，保留時間和最後清單',()=>{
+  const sampledAt=1700000000000;
+  const row={id:'worker',label:'sample',source:'PINNED_SSH',platform:'linux-x64',status:'ONLINE',
+    metrics:{cpuCores:4,availableKiB:100000,cpuPercent:10},sampledAt,ollama:'ONLINE',dispatchAuthority:'VERIFIED',
+    models:[{name:'example',eligible:true,gpu:{available:true}}],resident:['example']};
+  const observed=personalViews.sshObservation(row);
+  assert.equal(observed.platform,'linux-x64');assert.equal(observed.cpuCores,4);
+  assert.equal(personalViews.workspaceSample(row,sampledAt+15000),row);
+  for(const now of [sampledAt+15001,sampledAt-1001]){
+    const stale=personalViews.workspaceSample(row,now);
+    assert.equal(stale.status,'STALE');assert.equal(stale.sampledAt,sampledAt);
+    assert.equal(stale.metrics,null);assert.equal(stale.resident,null);
+    assert.equal(stale.models[0].name,'example');assert.equal(stale.models[0].eligible,false);
+    assert.equal(stale.models[0].gpu,null);assert.equal(stale.dispatchAuthority,'UNKNOWN');
+    assert.equal(publicNode(observed,now).metrics.cpuPercent,null);
+  }
+  assert.equal(row.models[0].eligible,true);
+  assert.equal(personalViews.sshObservation({...row,platform:undefined}).platform,'unknown');
 });
 
 test('滿載歷史依查詢次序保留最新 20,000 筆，遲到樣本、重複寫入與重開不改變邊界',async t=>{

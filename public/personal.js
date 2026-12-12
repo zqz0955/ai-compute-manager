@@ -224,7 +224,9 @@ function renderDevices(){
       }
       list.append(row);
     }
-    box.append(list,node('p',sourceName(item.source)+' · '+time(item.sampledAt),'muted'));
+    const platform=({'linux-arm64':'Linux ARM64','linux-x64':'Linux x86-64'})[item.platform];
+    const host=item.source==='PINNED_SSH'?[platform??'未知平台',metrics.cpuCores?metrics.cpuCores+' 個邏輯 CPU':null]:[];
+    box.append(list,node('p',[sourceName(item.source),...host,time(item.sampledAt)].filter(Boolean).join(' · '),'muted'));
     if(mode==='overview'){
       const button=node('button','歷史曲線');
       button.type='button';
