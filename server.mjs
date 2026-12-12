@@ -18,11 +18,13 @@ import {openModelLibrary} from './src/model-library.mjs';
 const listeningHost='127.0.0.1';
 
 
-export async function startService(configPath,{requiredConfigSha256,sitePath,requestStop,audit=row=>process.stdout.write('ACM_AUDIT='+JSON.stringify(row)+'\n')}={}){
-
+export function assertControllerRuntime(){
   const [major,minor,patch]=process.versions.node.split('.').map(Number);
   if (major!==24 || minor<22 || minor===22 && patch<3 || !process.versions.sqlite) throw Error('NODE_COMPATIBILITY_REQUIRED');
+}
 
+export async function startService(configPath,{requiredConfigSha256,sitePath,requestStop,audit=row=>process.stdout.write('ACM_AUDIT='+JSON.stringify(row)+'\n')}={}){
+  assertControllerRuntime();
   const {options,tokens,tokenRegistry,legacy,dataDir,verifyRegistry,recordStorageReady,release}=openSettings(configPath,{requiredConfigSha256});
   let controller,telemetry,personal,server,timer,stop,site,library;
   let personalSamples=[],sampling=null,nextPersonalSample=0;
@@ -153,16 +155,20 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
   }
 }
 
+export async function startForeground(configPath,options){
+  const service=await startService(configPath,options);
+  const stop=()=>service.close().catch(()=>{process.exitCode=1;console.error('ACM_STOP_HOLD 安裝資料仍需核對');});
+  process.once('SIGINT',stop);
+  process.once('SIGTERM',stop);
+  return service.info;
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   try {
     const [, , flag,configPath,siteFlag,sitePath,...extra]=process.argv;
     if (flag!=='--config'||!configPath||extra.length||
       (siteFlag!==undefined&&(siteFlag!=='--site'||!sitePath))) throw Error('EXPECTED_CONFIG_ARGUMENT');
-    const service=await startService(configPath,{sitePath});
-    const stop=()=>service.close().catch(()=>{process.exitCode=1;console.error('ACM_STOP_HOLD 安裝資料仍需核對');});
-    process.once('SIGINT',stop);
-    process.once('SIGTERM',stop);
-    console.log('ACM_LISTEN='+JSON.stringify(service.info));
+    console.log('ACM_LISTEN='+JSON.stringify(await startForeground(configPath,{sitePath})));
   } catch(cause){
     // 啟動診斷只發布內部固定錯誤識別，不回傳例外內的配置或機密。
     const systemErrors={EADDRINUSE:'PORT_ALREADY_IN_USE',ENOENT:'INSTALLATION_PATH_MISSING',

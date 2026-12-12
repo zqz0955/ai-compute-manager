@@ -78,6 +78,7 @@ test('新站點先驗證獨立埠，保留舊服務埠且不留下半套安裝',
   const fixture=await createWorkspaceFixture('jcm-acm-port-',stateFiles.map(name=>join('install',name)));
   t.after(()=>fixture.clean());
   const dir=join(fixture.root,'install');
+  denied('PRIVATE_TERMINAL_REQUIRED','first-run',dir);
   for(const flags of [['--port=0','--port=13333'],['--port=08380'],['--port='],['--port=-1']])
     denied('USAGE','setup',dir,'--personal',...flags);
   for(const port of [22,8765,8792,8875,8897,65536])

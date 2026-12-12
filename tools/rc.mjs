@@ -84,6 +84,24 @@ function setup(path, flags) {
   return writeInstall(initStorage(path, ['data']), config, { version: 1, tokens: [] });
 }
 
+async function firstRun(path){
+  // 首次顯示擁有者憑證只能在前景終端，不能流入管線或一般服務紀錄。
+  if(!process.stdin.isTTY||!process.stdout.isTTY) throw Error('PRIVATE_TERMINAL_REQUIRED');
+  const {assertControllerRuntime,startForeground}=await import('../server.mjs');
+  assertControllerRuntime();
+  setup(path,['--personal','--port=0',...(process.platform==='win32'?['--monitor-local']:[])]);
+  const {receipt,config}=await useInstallation(path,installation=>{
+    if(!installation.config.value.personal||installation.config.value.port!==0) throw Error('INSTALLATION_SETTINGS_CHANGED');
+    const receipt=tokenChange(installation,'issue','workspace-owner','manage:read,personal:read,personal:run,personal:stop','24');
+    return {receipt,config:installation.config};
+  });
+  const info=await startForeground(config.pin.path,{requiredConfigSha256:config.sha256});
+  console.log('ACM · 本機工作區 / Local workspace\n'+info.workspace);
+  console.log('登入憑證，僅顯示一次，24 小時有效 / Workspace login, shown once, valid for 24 hours\n'+receipt.token);
+  console.log('請妥善保存。API Key 另於網頁建立。按 Ctrl+C 正常停止。');
+  console.log('Save the login privately. Create API keys in the workspace. Press Ctrl+C to stop.');
+}
+
 function protectedRoot(path, additional = []) {
   const root = localTarget(path);
   const rootPin = pinPath(root, 'directory');
@@ -405,6 +423,7 @@ function agentPlan() {
 }
 
 const usage = [
+  'first-run <new-dir> (private interactive terminal only)',
   'setup <new-dir> [--simulation|--personal] [--monitor-local] [--port=0|--port=<number>]', 'doctor <dir>',
   'token issue <dir> <id> <scope[,scope...]> [ttl-hours]',
   'token rotate <dir> <id> [ttl-hours]', 'token revoke <dir> <id>',
@@ -425,6 +444,7 @@ function main(args) {
   const [command, path, option, ...extra] = args;
   if (command === '--help' && args.length === 1) return { usage, paths: 'Absolute local paths only' };
   if (command === 'agent-plan' && args.length === 1) return agentPlan();
+  if (command === 'first-run' && args.length===2) return firstRun(path);
   if (command === 'setup' && args.length >= 2 && args.length <= 5) return setup(path, args.slice(2));
   if (command === 'monitor-site' && args.length===3) {
     const target=localTarget(option);
@@ -511,7 +531,8 @@ function main(args) {
 }
 
 try {
-  console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
+  const result=await main(process.argv.slice(2));
+  if(result!==undefined) console.log(JSON.stringify(result, null, 2));
 } catch (error) {
   const safe = value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{2,80}$/u.test(value);
   const code = safe(error.message) ? error.message : safe(error.code) ? error.code : 'LOCAL_MAINTENANCE_FAILED';
