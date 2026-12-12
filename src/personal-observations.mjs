@@ -1,13 +1,21 @@
 import {publicNode,sampleIsFresh} from './management-view.mjs';
 
-export function staleSample(row){
-  return {...row,status:'STALE',metrics:null,ollama:'UNKNOWN',resident:null,dispatchAuthority:'UNKNOWN',
+function staleInventory(row){
+  return {...row,ollama:'UNKNOWN',resident:null,dispatchAuthority:'UNKNOWN',
     modelDataStale:true,privateModels:null,
     models:row.models.map(model=>({...model,eligible:false,reason:'CAPACITY_UNKNOWN',gpu:null}))};
 }
 
+export function staleSample(row){
+  return {...staleInventory(row),status:'STALE',metrics:null};
+}
+
 export function workspaceSample(row,now){
-  return row.status==='ONLINE'&&!sampleIsFresh(row.sampledAt,now)?staleSample(row):row;
+  if(row.status!=='ONLINE') return row;
+  if(!sampleIsFresh(row.sampledAt,now)) return staleSample(row);
+  // 主機採樣可比模型資格更新，兩者不能互相續期。
+  if('eligibilitySampledAt' in row&&!sampleIsFresh(row.eligibilitySampledAt,now)) return staleInventory(row);
+  return row;
 }
 
 export function sshObservation(row){

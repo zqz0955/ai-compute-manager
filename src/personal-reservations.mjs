@@ -17,11 +17,14 @@ export function createPersonalReservations({path,root,limit,nodes}){
     }
   }
 
-  return {hold,limit,get count(){return active.size;},
+  function hasSlot(device,processor){
+    return !active.has(device)&&active.size<limit&&
+      (!active.size||processor!=='gpu'&&![...active.values()].includes('gpu'));
+  }
+  return {hold,hasSlot,limit,get count(){return active.size;},
     reserve({device,model,processor}){
       if(hold()) throw fail('PERSONAL_PENDING_HOLD');
-      if(active.has(device)||active.size>=limit||
-        active.size>0&&(processor==='gpu'||[...active.values()].includes('gpu'))) throw fail('BUSY');
+      if(!hasSlot(device,processor)) throw fail('BUSY');
       if(!marker){
         try{
           marker=writeFresh(path,fd=>{

@@ -254,6 +254,9 @@ test('SSH 快取逾時時停用兩個介面的即時數字與推論指示，保�
   const observed=personalViews.sshObservation(row);
   assert.equal(observed.platform,'linux-x64');assert.equal(observed.cpuCores,4);
   assert.equal(personalViews.workspaceSample(row,sampledAt+15000),row);
+  const busy=personalViews.workspaceSample({...row,eligibilitySampledAt:sampledAt-14000},sampledAt+1001);
+  assert.equal(busy.status,'ONLINE');assert.equal(busy.metrics.cpuPercent,10);
+  assert.equal(busy.models[0].eligible,false);assert.equal(busy.modelDataStale,true);
   for(const now of [sampledAt+15001,sampledAt-1001]){
     const stale=personalViews.workspaceSample(row,now);
     assert.equal(stale.status,'STALE');assert.equal(stale.sampledAt,sampledAt);

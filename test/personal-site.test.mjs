@@ -70,7 +70,7 @@ test('唯讀站點離線建置核對主機公開指紋，拒絕覆寫與額外�
 async function siteFixture(t){
   const windows=process.platform==='win32',authority=windows?'windows':'linux';
   const denied=windows?'DISPATCH_AUTHORITY_REQUIRED':'LINUX_PERSONAL_CUTOVER_REQUIRED';
-  const files=['site.json','key','known_hosts','pending.json'].map(name=>join('site',name));
+  const files=['site.json','key','key2','known_hosts','pending.json'].map(name=>join('site',name));
   const fixture=await createWorkspaceFixture('jcm-fresh-site-',files);
   t.after(()=>fixture.clean());
   const dir=createPrivateRoot(join(fixture.root,'site'));await fixture.recordDirectory(dir);
@@ -84,34 +84,41 @@ async function siteFixture(t){
   function open(configuration){writeFileSync(site,JSON.stringify(configuration),{mode:0o600});return openSshBackend(site);}
   const config={version:windows?4:3,...common,pending:join(dir,'pending.json')};
   const worker={...node,key,revocationSha256};
+  const other={...worker,id:'second',ip:[192,168,0,2].join('.'),key:join(dir,'key2'),machineSha256:digest('other worker')};
   const saved={...config,nodes:[worker]};
   const job={device:'node',model,digest:hash,messages:[{role:'user',content:'sample'}],context:2048,maxTokens:32};
   const publicModel={name:model,digest:hash,size:100,details:{context_length:2048},capabilities:['completion']};
   const tags={models:[publicModel]};
   const peer={owner:authority,portBusy:false,terminal:true,dispatches:0,after:[],checks:0,calls:0};
-  let postflight=false;
+  const inFlight=new Set();
   const spawn=t.mock.method(childProcess,'spawn',(_exe,args)=>{
     peer.calls++;
     assert.ok(args.includes('StrictHostKeyChecking=yes'));assert.ok(args.includes('UserKnownHostsFile='+knownHosts));
-    const command=args.at(-1);let out='',code=0,diagnostic='';
+    const target=args.at(-2).endsWith('@'+other.ip)?other:worker;
+    const command=args.at(-1);let out='',code=0,diagnostic='',paused;
     if(command.includes('acm-dispatch-fence')){
-      assert.ok(command.includes(revocationSha256));assert.ok(command.includes(machineSha256));
+      assert.ok(command.includes(revocationSha256));assert.ok(command.includes(target.machineSha256));
       assert.ok(command.includes(' '+authority+' [a-f0-9]'));assert.ok(command.includes('127.0.0.1:11434'));
       if(peer.owner!==authority) code=51;
       else if(command.includes('--data-binary @-')){
         assert.ok(command.includes('flock -n 9'));assert.ok(command.includes('MemAvailable'));
-        assert.ok(command.includes('acm-nx-h3'));peer.dispatches++;postflight=true;
+        assert.ok(command.includes('acm-nx-h3'));peer.dispatches++;inFlight.add(target);
+        if(target===worker&&peer.pause){peer.started.resolve();paused=peer.pause.promise;}
         out='HTTP/1.1 200 OK\r\n\r\n'+JSON.stringify({model,done:false,message:{role:'assistant',content:'ok'}})+'\n';
         if(peer.terminal) out+=JSON.stringify({model,done:true,done_reason:'stop',prompt_eval_count:3,eval_count:4})+'\n';
         code=peer.dispatchError??0;
-      }else if(postflight){
+      }else if(inFlight.has(target)){
         peer.checks++;
         code=peer.after.shift()??0;
         if(code===255) diagnostic=peer.diagnostic??'Connection reset by peer';
-        if(!code) postflight=false;
+        if(!code) inFlight.delete(target);
       }
     }else if(command.includes('/proc/stat')){
-      if(command.includes(' inventory')) out=JSON.stringify({tags:peer.noTags?null:tags,ps:{models:[]}})+'\n';
+      if(command.includes(' inventory')){
+        peer.inventories?.push(target.id);
+        if(peer.pause) assert.ok(command.includes(target.machineSha256));
+        out=JSON.stringify({tags:peer.noTags?null:tags,ps:{models:[]}})+'\n';
+      }
       out+=JSON.stringify(peer.noHost?null:{availableKiB:9000000,arch:peer.arch??'x86_64',cpuCores:4})+'\n';
     }
     else if(command.endsWith(' inventory')) out=JSON.stringify({tags,ps:{models:[]}});
@@ -121,7 +128,7 @@ async function siteFixture(t){
     if(code==='wait'){
       child.kill=()=>setImmediate(()=>child.emit('close',null));
       peer.waiting=true;
-    }else setImmediate(()=>{child.stdout.end(out);child.stderr.end(diagnostic);child.emit('close',code);});
+    }else setImmediate(async()=>{if(paused) await paused;child.stdout.end(out);child.stderr.end(diagnostic);child.emit('close',code);});
     return child;
   });
   const connect=t.mock.method(net,'connect',()=>{
@@ -132,6 +139,7 @@ async function siteFixture(t){
   syncBuiltinESMExports();
   t.after(()=>{spawn.mock.restore();connect.mock.restore();syncBuiltinESMExports();});
   return {peer,job,denied,authority,open:()=>open(saved),reopen:()=>openSshBackend(site),
+    pair:()=>{writeFileSync(other.key,'second fixture',{mode:0o600});return open({...config,parallel:2,nodes:[worker,other]});},
     monitor:()=>open({version:2,...common,key,nodes:[node]}),unfenced:()=>open({...config,nodes:[{...node,key}]})};
 }
 
@@ -155,6 +163,36 @@ test('單次 SSH 分開處理採樣與模型失敗，不假設所有主機都是
   const [back]=await site.resources();
   assert.equal(back.platform,'linux-arm64');assert.equal(back.modelDataStale,false);
   assert.equal(peer.calls,4);
+});
+
+test('長工作期間只重新盤點另一台已識別的設備，失聯標為過期，恢復後能並行',async t=>{
+  const {peer,job,pair,reopen}=await siteFixture(t);
+  const site=pair();
+  let now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  assert.equal((await site.devices()).filter(row=>row.models[0].eligible).length,2);
+  Object.assign(peer,{pause:Promise.withResolvers(),started:Promise.withResolvers(),inventories:[]});
+  const started=site.generate(job,()=>{});
+  try{
+    await Promise.race([peer.started.promise,started]);
+    now+=16000;peer.noHost=true;
+    const rows=await site.devices();
+    assert.equal(rows[1].status,'STALE');
+    assert.equal(rows[1].models[0].eligible,false);
+    assert.equal(rows[0].models[0].eligible,false);
+    now+=10000;peer.noHost=false;
+    const [busy,free]=await site.resources();
+    assert.equal(busy.status,'ONLINE');assert.equal(busy.modelDataStale,true);
+    assert.equal(busy.models[0].eligible,false);
+    assert.equal(free.status,'ONLINE');assert.equal(free.models[0].eligible,true);
+    assert.deepEqual(peer.inventories,['second','second']);
+    assert.equal((await site.generate({...job,device:'second'},()=>{})).output,'ok');
+    assert.equal(reopen().hold(),'PERSONAL_PENDING_HOLD');
+  }finally{
+    peer.pause.resolve();
+    assert.equal((await started).output,'ok');
+  }
+  assert.equal(peer.dispatches,2);assert.equal(reopen().hold(),null);
 });
 
 test('新站點從唯讀盤點到設備排他授權，缺少完成幀跨重啟保留',async t=>{

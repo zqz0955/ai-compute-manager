@@ -11,7 +11,7 @@ import {fail} from './api-error.mjs';
 import {generationFrames,jsonStream} from './personal-ollama-stream.mjs';
 import {hasKeys} from './inference-http.mjs';
 import {createPersonalReservations} from './personal-reservations.mjs';
-import {staleSample} from './personal-observations.mjs';
+import {staleSample,workspaceSample} from './personal-observations.mjs';
 import {residentGpuPool} from './resident-gpu-pool.mjs';
 import {contexts,maximumOutput,memoryFloorKiB,modelAvailability,gpuAvailability,personalModelId} from './personal-limits.mjs';
 
@@ -353,9 +353,9 @@ export function openSshBackend(sitePath){
     return {platform,metrics,sampledAt:Date.now()};
   }
   async function observe(node){
-    const previous=latest?.rows.find(row=>row.id===node.id);
+    const previous=previousSample(node);
     // 一次唯讀連線、兩行 JSON。分別保留失敗；慢速盤點在前，採樣時間靠近回傳時間。
-    const command=metadataCommand(node,node.models,11)+' inventory || echo null\n'+sampleCommand+' || echo null';
+    const command=machineGate(node)+metadataCommand(node,node.models,11)+' inventory || echo null\n'+sampleCommand+' || echo null';
     const poll=run(node,command,{timeout:14000}).then(output=>{
       const lines=output.trimEnd().split('\n');
       if(lines.length!==2) throw fail('OLLAMA_RESPONSE');
@@ -426,38 +426,62 @@ export function openSshBackend(sitePath){
     const guard='exec 9<"$HOME" && flock -n 9 && ('+idle(node)+') || exit 44\n';
     const seconds=action==='install'?Math.max(90,Math.ceil(record.size/(16*1024**2))+75):16;
     const verify=machineGate(node)+residentGate(node)+guard;
+    while(polling) await polling;
     try{
       return await changeReservedModel(reservations,{device:id,action,digest},
         ()=>run(node,verify+privateCommand(node,action,action==='install'?[digest,record.name,record.size]:[digest],seconds),
           {input,timeout:(seconds+25)*1000}),
         options=>run(node,verify,options));
-    }finally{latest=null;}
+    }finally{invalidate();}
   }
 
   let latest,polling;
+  function invalidate(){
+    if(!reservations.count) latest=null;
+    else if(latest) latest.at=null;
+  }
+  const previousSample=node=>latest?.rows.find(row=>row.id===node.id);
+  const heldRows=()=>(latest?.rows??[]).map(row=>({...staleSample(row),dispatchAuthority:'HELD'}));
   async function devices({refreshGpu=false}={}){
-    if(reservations?.hold()) return (latest?.rows??[]).map(row=>({...row,status:'STALE',dispatchAuthority:'HELD'}));
+    if(reservations?.hold()) return heldRows();
     const refresh=refreshGpu&&config.resident&&config.nodes.get('nx')?.gpu;
-    if(!refresh&&latest&&Date.now()-latest.at<5000) return latest.rows;
-    if(reservations?.count) return latest?.rows??[];
-    polling??=Promise.all([...config.nodes.values()].map(observe)).then(rows=>{
-      latest={at:Date.now(),rows};
-      return rows;
-    }).finally(()=>{polling=null;});
-    return polling;
+    const age=latest?.at==null?Infinity:Date.now()-latest.at;
+    if(refresh||age<0||age>=5000){
+      // 只在尚有空槽的獨立設備盤點 Ollama。工作中沿用原時間，絕不延長舊資料的資格。
+      const running=reservations?.count;
+      polling??=Promise.all([...config.nodes.values()].map(node=>
+        observeOnly||reservations.hasSlot(node.id,'cpu')?observe(node):previousSample(node)
+      )).then(rows=>{
+        // 在盤點期間結束的工作可能改變庫存。舊盤點不可延長新一輪快取。
+        latest={at:running===reservations?.count?Date.now():null,rows:rows.filter(Boolean)};
+      }).finally(()=>{polling=null;});
+      await polling;
+      if(reservations?.hold()) return heldRows();
+    }
+    const now=Date.now();
+    return (latest?.rows??[]).map(row=>workspaceSample(row,now));
   }
 
   async function resources(){
-    if(observeOnly||!reservations.count&&!hold()) return devices();
-    // 工作中只讀主機，不另開 Ollama 連線干擾終態核對。
+    if(observeOnly) return devices();
+    const blocked=hold();
+    if(!blocked&&!reservations.count) return devices();
+    const inventory=!blocked&&[...config.nodes.keys()].some(id=>reservations.hasSlot(id,'cpu'))?devices():null;
     return Promise.all([...config.nodes.values()].map(async node=>{
-      const previous=latest?.rows.find(row=>row.id===node.id);
+      if(inventory&&reservations.hasSlot(node.id,'cpu')){
+        const current=(await inventory).find(row=>row.id===node.id);
+        if(current) return current;
+      }
+      // 忙碌或保留中只讀主機，採樣更新不代表舊模型仍能派送。
+      const saved=previousSample(node);
       let sample;
-      try{sample=readSample(await run(node,sampleCommand));}catch{}
+      try{sample=readSample(await run(node,machineGate(node)+sampleCommand));}catch{}
+      const previous=saved&&(blocked?staleSample(saved):workspaceSample(saved,Date.now()));
       return {...previous,id:node.id,label:node.name,source:'PINNED_SSH',status:sample?'ONLINE':previous?.sampledAt?'STALE':'UNKNOWN',
         platform:sample?.platform??previous?.platform??'unknown',
         sampledAt:sample?.sampledAt??previous?.sampledAt??null,metrics:sample?.metrics??null,
-        ollama:previous?.ollama??'UNKNOWN',models:previous?.models??[],resident:null,modelDataStale:true};
+        ollama:previous?.ollama??'UNKNOWN',models:previous?.models??[],resident:null,modelDataStale:true,
+        eligibilitySampledAt:previous?.sampledAt??null};
     }));
   }
 
@@ -494,6 +518,7 @@ export function openSshBackend(sitePath){
     if(context>Math.min(node.maxContext,fresh.modelContext)||maxTokens>node.maxOutput) throw fail('CAPACITY_UNAVAILABLE');
     const required=memoryFloorKiB(fresh.size,context,node.memoryKiB);
     await managedGate(node);
+    while(polling) await polling;
     signal?.throwIfAborted();
     if(gpu&&config.resident){
       const pool=residentGpuPool(node.machineSha256);
@@ -567,7 +592,7 @@ export function openSshBackend(sitePath){
     }finally{
       try{release(clean);}
       catch(error){throw Object.assign(error,{held:true,terminalUsage:usage});}
-      finally{if(!reservations.count) latest=null;}
+      finally{invalidate();}
     }
   }
 
