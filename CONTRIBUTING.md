@@ -18,6 +18,6 @@ node tools/release.mjs verify <absolute-artifact-path>
 
 - `node tools/fixtures/first-run-check.mjs` 需要互動式終端、已安裝的 Playwright 和 Chrome。它在隔離埠與新資料槽驗證瀏覽器登入及本機採樣，無設備派送。
 - `node tools/fixtures/rollback-roundtrip.mjs <2.1 固定 Git 工作區絕對路徑>` 只適用已信任的乾淨原始碼。它啟動兩版控制器，使用合成歷史及獨立空埠。Windows 需將兩份原始碼放在同一專案的 `candidates` 下，以上層專案的合格測試工作區為共同邊界。
-- 對照成本時保持相同的 Node、儲存政策與合成工作負載。從各受測版本根目錄啟動審查版的 `tools/fixtures/telemetry-cost.mjs`、`ssh-poll-cost.mjs` 和 `personal-cost.mjs`。SSH 計數使用測試替身。這些結果不能推論實際 GPU 延遲。
+- 對照成本時保持相同的 Node、儲存政策與合成工作負載。從各受測版本根目錄啟動 2.2 的 `tools/fixtures/telemetry-cost.mjs`、`ssh-poll-cost.mjs` 和 `personal-cost.mjs`。SSH 計數使用測試替身。這些結果不能推論實際 GPU 延遲。
 
 保留錯誤碼與受影響範圍。報告遮蔽憑證、模型輸入輸出及私人配置。正式版本、GitHub、設備權限與現場服務另有授權。

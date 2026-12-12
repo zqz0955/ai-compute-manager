@@ -1,10 +1,19 @@
 # 環境與相容性矩陣
 
-## 2.2.0-review.1 的差異
+## 2.2.0 的差異
 
 程式沿用個人 schema 4、既有站點格式和設備資格。新接入工具只建立 v2 唯讀站點。新增的主機架構、CPU 核心數為實際採樣欄位，未知值不授予派送資格。Windows 本機桌面自動登入及停服需要可讀取該連線持有程序的 Windows PowerShell 與 Get-NetTCPConnection。無法確認時拒送憑證。私人 SSH 轉送沿用其獨立的驗證路徑。
 
-## V2.1 個人工作區基準
+| 2.2 組合 | 支援邊界 |
+|---|---|
+| Linux x64 與 ARM64 | 使用 Node 24.22.3 的安裝、還原、執行器與權責測試。雲端 CI 不證明特定 GPU、板卡或驅動可用。 |
+| 核對過的私人模型 | 來源接受 HTTP Range 時可接續未完成層，先核對完整內容再標記可用。設備安裝和推論另受磁碟、模型能力、可用 RAM 及權責限制。 |
+| 外部聊天程式 | 文字 Chat Completions 及串流。預檢與請求收據為 ACM 延伸。未提供 Embeddings 或 Tool Calling。 |
+| 桌面與遠端 | Windows 本機控制與私人 SSH 轉送分開核對。SSH 兩端 loopback 埠和客戶端網址須一致。 |
+
+Linux x64 and ARM64 CI exercise software contracts. GPU eligibility remains specific to the tested site, assets and driver. Private model resume depends on range support. Chat preflight and receipts are ACM extensions. The mobile HTTPS endpoint, Intel GPUs, Nano GPU and a new Windows v4 dispatch site require independent verification.
+
+## 個人工作區與參考設備
 
 Windows 站點設定 v2 提供唯讀盤點。v4 CPU 路徑通過隔離契約測試，需獨立設備完成實機交接才能宣告該站點合格。現役 Linux v3 持有的設備由 Linux 保持排他派送。
 

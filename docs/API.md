@@ -26,7 +26,7 @@ When a model includes `acm_gpu`, check `available` before using its budgets. The
 
 ## 個人 Chat Completions 請求預算
 
-2.2 審查版的 `GET /v1/models` 提供 `acm_extensions` 和 `acm_readiness`。後者與連線測試均回報 `inferenceReady` 及 `inferenceReason`。只有讀模型權限的 Key 可以取得清單，但不能啟動聊天。預檢需要聊天權限。它使用下列相同的傳輸、輸入和容量檢查。
+2.2的 `GET /v1/models` 提供 `acm_extensions` 和 `acm_readiness`。後者與連線測試均回報 `inferenceReady` 及 `inferenceReason`。只有讀模型權限的 Key 可以取得清單，但不能啟動聊天。預檢需要聊天權限。它使用下列相同的傳輸、輸入和容量檢查。
 
 個人 `POST /v1/chat/completions` 及 `POST /v1/acm-preflight` 接受至 256 KiB 原始 UTF-8 JSON，可使用固定 Content-Length 或單一 HTTP/1.1 chunked，並在基本驗證後接受 Expect: 100-continue。其餘路由保留 64 KiB 及原傳輸限制。壓縮內容、衝突的 framing 資訊及不支援的傳輸編碼會被拒絕。每次最多 64 則訊息，內容合計至 128 KiB。個人 CPU 路徑的設定上限為 32,768 Context 與 4,096 輸出。實際額度依設備設定、模型 metadata、目前可用記憶體及訊息長度決定。工作區每則訊息上限為 32 KiB。
 

@@ -1,10 +1,10 @@
 # 已知限制
 
-## 2.2.0-review.1
+## 2.2.0
 
-此候選未取代 2.1.0。隔離測試涵蓋安裝、資料、API、瀏覽器及設備協定，尚需在維護時段驗收真實推論、實際模型傳輸、桌面轉送、ARM64 服務與回復。工作收據不保存 API 回答。容量預檢不鎖定資源。安全證據不完整時仍需人工核對。[驗收範圍](docs/V2.2-REVIEW.md)
+容量預檢不占用設備。工作收據不保存 API 回答。請求識別只在同一個人資料庫與同一個邏輯 Key 下生效。續傳取決於來源是否接受 Range，完整回傳會從頭開始。只有最後唯讀核對遇到可辨認的 SSH 中斷才有限重查，缺少終態或未證實清場仍需人工處理。[操作說明](docs/V2.2-REVIEW.md)
 
-This local review build has no new hardware qualification. Chat receipts contain no answer text. Capacity checks do not reserve a device. A lost terminal or ambiguous cleanup can still require manual intervention. [Review guide](docs/V2.2-REVIEW.md#english-operator-guide)
+Capacity checks do not reserve a device. Receipts contain no answer text. Duplicate protection depends on the same logical credential and personal database. A full response to a range request restarts the layer. Ambiguous cleanup still requires manual verification. [Operator guide](docs/V2.2-REVIEW.md#english-operator-guide)
 
 V2 個人 GPU 的參考配置為 Orin NX 與指定摘要的 Qwen3.5 2B。一次工作須取得完成幀、實際 offload、空駐留、引擎退出及記憶體回收證據。同機 Linux 控制器在頁池容量不足或讀值未知時提供 CPU。Nano A GPU、Intel GPU 及產品級 GPU 硬性記憶體隔離各自待驗。手機私人 HTTPS 須在使用者自己的私人網路和手機上驗收。 [環境與相容性](docs/COMPATIBILITY.md)
 

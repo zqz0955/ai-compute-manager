@@ -4,7 +4,7 @@
 
 ## 日常操作
 
-使用 Linux 常駐控制器的參考站點，在 Windows 桌面 `ai lab\AI Compute Manager` 雙擊 **AI Compute Manager V2.0**。啟動器核對私人網路與 SSH 主機身分，建立本機轉送後，瀏覽器開啟 `http://127.0.0.1:8793/personal`。首次登入可用同資料夾的 **取得 ACM 遠端登入憑證**。**停止 ACM 遠端轉送** 會關閉這台電腦的連線，NX 繼續提供服務。
+使用 Linux 常駐控制器的參考站點，在 Windows 桌面 `ai lab\AI Compute Manager` 雙擊 **AI Compute Manager**。啟動器核對私人網路與 SSH 主機身分，建立本機轉送後，瀏覽器開啟 `http://127.0.0.1:8793/personal`。首次登入可用同資料夾的 **取得 ACM 遠端登入憑證**。**停止 ACM 遠端轉送** 會關閉這台電腦的連線，NX 繼續提供服務。
 
 側欄提供設備總覽、即時監控、AI 聊天、模型中心、任務中心、監控歷史、效能分析、API 管理與設定。聊天與雙軌比較各自保存完整輪次。API 呼叫保存工作及效能統計，省略輸入與完整回覆的歷史存檔。
 
@@ -40,7 +40,7 @@ $node = (Get-Command node).Source
 
 ## OpenAI 相容 API
 
-從 API 管理複製實際的 Base URL 與完整模型 ID。預設桌面轉送為 `http://127.0.0.1:8793/v1`。以專用的聊天 Key 執行以下範例。預先在本機私密環境設定 `ACM_BASE_URL`、`ACM_MODEL` 與 `ACM_API_KEY`。先用同頁連線測試核對 Key，或呼叫 `GET /v1/acm-connection`。2.2 審查版另支援[容量預檢與斷線查詢](API.md#預檢與斷線後查詢)。
+從 API 管理複製實際的 Base URL 與完整模型 ID。預設桌面轉送為 `http://127.0.0.1:8793/v1`。以專用的聊天 Key 執行以下範例。預先在本機私密環境設定 `ACM_BASE_URL`、`ACM_MODEL` 與 `ACM_API_KEY`。先用同頁連線測試核對 Key，或呼叫 `GET /v1/acm-connection`。2.2另支援[容量預檢與斷線查詢](API.md#預檢與斷線後查詢)。
 
 ~~~python
 import os

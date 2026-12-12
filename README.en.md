@@ -1,4 +1,4 @@
-# AI Compute Manager v2.2.0-review.1
+# AI Compute Manager v2.2.0
 
 Download and verify official Ollama models in the [private model library](docs/V2-MODEL-LIBRARY.md). The Linux systemd installer supports both x86-64 and ARM64.
 
@@ -8,7 +8,9 @@ A verified personal site supports explicit and automatic device selection. With 
 
 Open **API Management** in the workspace to create, rotate, and revoke scoped API keys online. The page offers a connection check, model IDs, Python and curl examples, and lifetime usage for each logical key.
 
-**Local review build based on v2.1.0.** This version adds a first-run command, offline enrollment for monitoring, chat preflight, duplicate submission protection, older history pages and partial layer resume. It retains personal schema 4. The validation of the [published stable release](https://github.com/zqz0955/ai-compute-manager/releases) applies only to that version and qualified site. See the [review guide](docs/V2.2-REVIEW.md#english-operator-guide).
+**Upgrading from 2.1**　Personal schema 4 is unchanged. Stop the old service, verify a cold backup and preserve site and model storage separately. Restores into new slots retire credentials. See [upgrade and rollback](docs/V2.2-REVIEW.md#english-operator-guide).
+
+**In 2.2**　Check chat capacity in API Management, send a unique `Idempotency-Key` and look up a submitted job after disconnecting. Receipts contain status and known usage, without answer text. Browse earlier conversations, comparisons and jobs. Confirm a retry to resume incomplete private downloads when the registry supports ranges. [Operator guide](docs/V2.2-REVIEW.md#english-operator-guide)
 
 ## First start
 
@@ -18,14 +20,14 @@ Verify the source archive before extracting it to a fresh protected directory. U
 
 ~~~powershell
 # Windows PowerShell
-$slot = Join-Path $env:LOCALAPPDATA 'ACM-Review-2.2'
+$slot = Join-Path $env:LOCALAPPDATA 'ACM-2.2'
 node tools/rc.mjs check-target $slot
 if ($LASTEXITCODE -eq 0) { node tools/rc.mjs first-run $slot }
 ~~~
 
 ~~~sh
 # Linux
-slot="$HOME/ACM-Review-2.2"
+slot="$HOME/ACM-2.2"
 node tools/rc.mjs check-target "$slot" && node tools/rc.mjs first-run "$slot"
 ~~~
 

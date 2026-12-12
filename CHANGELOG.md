@@ -1,12 +1,20 @@
 # 版本紀錄
 
-## 2.2.0-review.1（本機審查中）
+## 2.2.0
 
 - 私人終端可建立獨立工作區，從已核對的 SSH 主機公鑰離線建立唯讀站點。Windows 桌面操作會確認已連線的本機程序再送憑證。
 - 個人 Chat Completions 可先預檢預算，也可選用請求識別查詢工作狀態並阻止重複受理。沿用 schema 4。
 - 單軌、雙軌與工作歷史可翻頁。私人模型下載可在確認後接續不完整的模型層。離開 API 管理時取消顯示先前操作的完整 Key。
 - 減少遙測保留上限附近的資料庫工作、閒置 SSH 連線與重複檔案檢查。只重試有條件的唯讀收尾核對，無法確認時保留 HOLD。
-- [審查範圍與回滾 / Changes, limits and rollback](docs/V2.2-REVIEW.md)
+- 修正設備忙碌與過期狀態、異常終態用量、模型操作回條、同長改寫與續傳完整性。
+
+### English
+
+- Set up a new loopback workspace from a private terminal. Pin SSH host keys for monitor-only enrollment. Windows local desktop controls check the connected process before sending a credential.
+- Preflight personal Chat Completions, protect submissions with a caller-provided ID and retrieve job status after a disconnect. Retain known usage on unsuccessful jobs. Personal schema stays at 4.
+- Page through history and resume partial private model layers where supported. Verify the entire stored layer before making it available.
+- Reduce telemetry pruning and repeated path checks, combine idle sampling and inventory, and account for busy or stale devices. Only recognized interruptions of final read-only checks can trigger bounded rechecks. Unknown release evidence keeps the device on hold.
+- [使用與回滾 / Changes, limits and rollback](docs/V2.2-REVIEW.md)
 
 ## 2.1.0
 

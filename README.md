@@ -1,4 +1,4 @@
-# AI Compute Manager v2.2.0-review.1
+# AI Compute Manager v2.2.0
 
 ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可檢視 Windows 與 Jetson 資源，在已配置的 Jetson 執行 Ollama 多輪對話，並用個人 API 憑證連接 OpenAI 相容客戶端。受控管理 Dashboard 另提供簽章遙測、持久化工作及模擬調度。
 
@@ -6,7 +6,9 @@ ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可�
 
 在工作區的 **API 管理** 可線上建立、輪替與撤銷 Key，設定名稱、1～720 小時效期及模型讀取／聊天權限。連線測試、模型 ID 和串接範例都在同一頁。
 
-**本機審查版，公開穩定基準為 v2.1.0。** 本版加入首次啟動與唯讀設備接入、聊天容量預檢、同一 API Key 的重送保護、早期對話和任務分頁，以及中斷後的模型分層續傳。沿用個人資料庫 schema 4。正式硬體支援以通過驗收的版本與站點為準。[變更與驗證範圍](docs/V2.2-REVIEW.md)
+**從 2.1 升級**　沿用個人 schema 4，先停機冷備份，另存站點與模型庫。還原到新資料槽時必須重新簽發憑證。[升級與安全回復](docs/INSTALL.md#備份升級與回滾)
+
+**本版重點**　API 管理可以在送出前估算容量。外部應用以唯一的 `Idempotency-Key` 送出聊天，斷線後可查詢工作狀態與用量。收據不含回答。工作區支援查找較早的對話、雙軌比較及任務，私人模型庫可在重新確認後接續下載。[操作與驗證範圍](docs/V2.2-REVIEW.md)
 
 ## 第一次使用
 
@@ -16,14 +18,14 @@ ACM 提供可由 Windows 或 Linux 控制器執行的私人 AI 工作區。可�
 
 ~~~powershell
 # Windows PowerShell
-$slot = Join-Path $env:LOCALAPPDATA 'ACM-Review-2.2'
+$slot = Join-Path $env:LOCALAPPDATA 'ACM-2.2'
 node tools/rc.mjs check-target $slot
 if ($LASTEXITCODE -eq 0) { node tools/rc.mjs first-run $slot }
 ~~~
 
 ~~~sh
 # Linux
-slot="$HOME/ACM-Review-2.2"
+slot="$HOME/ACM-2.2"
 node tools/rc.mjs check-target "$slot" && node tools/rc.mjs first-run "$slot"
 ~~~
 
