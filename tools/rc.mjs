@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { IDENTIFIER, SHA256, TOKEN_SCOPES, validateConfig, validateNode, validateTokens } from './config.mjs';
 import { digest, readJson, replaceJson, snapshotFile, writeNewJson } from './files.mjs';
 import { absoluteLocalPath, acquireInstallationLock, acquireRecoveryLock, assertPinned, assertPrivateInstallation,
-  containedIn, createPrivateRoot, installationStorageScope, lockFileName, pinPath, recoveryLockName } from './lock.mjs';
+  checkPrivateParent, containedIn, createPrivateRoot, installationStorageScope, lockFileName, pinPath, recoveryLockName } from './lock.mjs';
 import { boundLock, installationId, marker, verifyInstallationManifest, writeInstallationManifest } from './manifest.mjs';
 import { FILE_LIMIT, inspectDatabases, inventoryData, storageSealName } from './storage.mjs';
 
@@ -423,6 +423,7 @@ function agentPlan() {
 }
 
 const usage = [
+  'check-target <new-dir> (read-only parent policy check)',
   'first-run <new-dir> (private interactive terminal only)',
   'setup <new-dir> [--simulation|--personal] [--monitor-local] [--port=0|--port=<number>]', 'doctor <dir>',
   'token issue <dir> <id> <scope[,scope...]> [ttl-hours]',
@@ -444,6 +445,12 @@ function main(args) {
   const [command, path, option, ...extra] = args;
   if (command === '--help' && args.length === 1) return { usage, paths: 'Absolute local paths only' };
   if (command === 'agent-plan' && args.length === 1) return agentPlan();
+  if (command === 'check-target' && args.length===2) {
+    const target=localTarget(path);
+    if(exists(target)) throw Error('DESTINATION_EXISTS');
+    checkPrivateParent(target);
+    return {status:'PARENT_POLICY_OK',storagePolicy:installationStorageScope(target),created:false,writeAccess:'UNTESTED'};
+  }
   if (command === 'first-run' && args.length===2) return firstRun(path);
   if (command === 'setup' && args.length >= 2 && args.length <= 5) return setup(path, args.slice(2));
   if (command === 'monitor-site' && args.length===3) {

@@ -149,7 +149,9 @@ function Confirm-Ancestors([string] $parent) {
   }
 }
 
-if ($request.operation -eq 'create') {
+if ($request.operation -eq 'parent') {
+  Confirm-Ancestors ([IO.Path]::GetDirectoryName($paths[0]))
+} elseif ($request.operation -eq 'create') {
   $target = $paths[0]
   Confirm-Ancestors ([IO.Path]::GetDirectoryName($target))
   $security = [Security.AccessControl.DirectorySecurity]::new()
@@ -227,20 +229,29 @@ export function assertPrivateInstallation(input, children = []) {
   return root.path;
 }
 
-export function createPrivateRoot(input) {
+function prepareRoot(input, create) {
   const path = absoluteLocalPath(input);
   if (dirname(path) === path) throw new Error('DRIVE_ROOT_FORBIDDEN');
   const parent = pinPath(dirname(path), 'directory');
   if (windows) {
     const fixture = fixtureBoundary(path);
-    windowsSecurity('create', [path], fixture);
+    windowsSecurity(create ? 'create' : 'parent', [path], fixture);
     if (fixture) assertPinned(fixture);
   } else {
     assertPosixParent(parent);
-    mkdirSync(path, { mode: 0o700 });
+    if (create) mkdirSync(path, { mode: 0o700 });
   }
   assertPinned(parent);
-  return assertPrivateInstallation(path);
+  return create ? assertPrivateInstallation(path) : path;
+}
+
+// 預檢只讀取父層權限。建立時會重新核對，預檢結果不能授予日後的寫入權。
+export function checkPrivateParent(input) {
+  return prepareRoot(input, false);
+}
+
+export function createPrivateRoot(input) {
+  return prepareRoot(input, true);
 }
 
 export const lockFileName = 'maintenance.lock';

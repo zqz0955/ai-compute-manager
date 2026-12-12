@@ -78,6 +78,13 @@ test('新站點先驗證獨立埠，保留舊服務埠且不留下半套安裝',
   const fixture=await createWorkspaceFixture('jcm-acm-port-',stateFiles.map(name=>join('install',name)));
   t.after(()=>fixture.clean());
   const dir=join(fixture.root,'install');
+  const target=command('check-target',dir);
+  assert.equal(target.status,'PARENT_POLICY_OK');
+  assert.equal(target.created,false);
+  assert.equal(target.writeAccess,'UNTESTED');
+  assert.equal(existsSync(dir),false);
+  denied('ABSOLUTE_LOCAL_PATH_REQUIRED','check-target','relative');
+  denied('PRODUCT_SOURCE_IS_NOT_INSTALL_STORAGE','check-target',fileURLToPath(new URL('../src/unused-slot',import.meta.url)));
   denied('PRIVATE_TERMINAL_REQUIRED','first-run',dir);
   for(const flags of [['--port=0','--port=13333'],['--port=08380'],['--port='],['--port=-1']])
     denied('USAGE','setup',dir,'--personal',...flags);
@@ -86,6 +93,7 @@ test('新站點先驗證獨立埠，保留舊服務埠且不留下半套安裝',
   assert.equal(existsSync(dir),false);
   assert.equal(command('setup',dir,'--personal','--port=13333').mode,'read-only');
   await recordDirectories(fixture,dir,join(dir,'data'));
+  denied('DESTINATION_EXISTS','check-target',dir);
   assert.equal(JSON.parse(readFileSync(join(dir,'config.json'))).port,13333);
 });
 
