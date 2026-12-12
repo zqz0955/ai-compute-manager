@@ -35,7 +35,7 @@ function checkStaged(source,slot){
 async function visit(source,slot,verify){
   const config=join(slot,'config.json');
   assert.equal(JSON.parse(readFileSync(config)).port,0);
-  const owner=cli(source,'token','issue',slot,'owner-'+owners.length,'manage:read,personal:read,personal:run','1').token;
+  const owner=cli(source,'token','issue',slot,'owner-'+owners.length,'manage:read,personal:read,personal:run,personal:stop','1').token;
   const {startService}=await moduleAt(source,'server.mjs');
   const service=await startService(config,{audit:()=>{}});
   try{
@@ -46,8 +46,9 @@ async function visit(source,slot,verify){
       const response=await fetch(origin+path,{method,redirect:'error',signal:AbortSignal.timeout(6000),
         headers:{origin,authorization:'Bearer '+key,...(body?{'content-type':'application/json'}:{})},
         body:body?JSON.stringify(body):undefined});
-      assert.equal(response.status,status,path);
-      return response.json();
+      const json=await response.json();
+      assert.equal(response.status,status,path+' '+(json.error?.code??''));
+      return json;
     }
     for(const key of [...owners,...keys.map(item=>item.secret)]) await api('/v1/models',{key,status:401});
     owners.push(owner);
