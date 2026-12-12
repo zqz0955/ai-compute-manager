@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {existsSync,readdirSync,renameSync,rmdirSync,statfsSync,unlinkSync,writeFileSync} from 'node:fs';
+import {constants,existsSync,readdirSync,renameSync,rmdirSync,statfsSync,unlinkSync,writeFileSync} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {createCatalog} from './model-catalog.mjs';
@@ -75,28 +75,84 @@ function inspectManifest(dir,record){
   return {contents,layers:[manifest.config,...manifest.layers]};
 }
 
-async function saveLayer({dir,descriptor,response,signal,progress}){
-  const destination=join(dir.path,blob(descriptor)),path=destination+'.part';
+function diskAvailable(path){
+  const fs=statfsSync(path,{bigint:true});
+  return Number(fs.bavail*fs.bsize);
+}
+
+function savedBytes(dir,record){
+  // 只供進度顯示。恢復時重新釘選檔案，安裝資格仍須完整摘要與完成紀錄。
+  try{
+    let saved=0;
+    for(const layer of inspectManifest(dir,record).layers){
+      const file=join(dir.path,blob(layer));
+      const path=existsSync(file)?file:file+'.part';
+      if(existsSync(path)){
+        const length=Number(pinPath(path,'file').id.size);
+        if(length<=layer.size) saved+=length;
+      }
+    }
+    return saved;
+  }catch{return null;}
+}
+
+function responseOffset(response,offset,size){
+  const start=response.status===200?0:offset;
   const length=response.headers.get('content-length');
-  if(response.status!==200||!response.body||(length!==null&&length!==String(descriptor.size))||
-      ![null,'identity'].includes(response.headers.get('content-encoding'))){
-    await response.body?.cancel();
+  const range=response.headers.get('content-range');
+  if(!response.body||![null,'identity'].includes(response.headers.get('content-encoding'))||
+    (length!==null&&length!==String(size-start))||
+    (start?response.status!==206||range!=='bytes '+start+'-'+(size-1)+'/'+size:response.status!==200||range!==null))
+      throw fail('MODEL_LAYER_MISMATCH');
+  return start;
+}
+
+function assertUnchanged(pin){
+  const current=assertPinned(pin);
+  if(current.size!==pin.id.size||current.mtimeNs!==pin.id.mtimeNs||current.ctimeNs!==pin.id.ctimeNs)
     throw fail('MODEL_LAYER_MISMATCH');
-  }
-  let fd,identity,verified=false,count=0;
-  const digest=createHash('sha256');
+}
+
+async function hashLocal(fd,pin,signal){
+  const hash=createHash('sha256');
+  for await(const chunk of fd.createReadStream({autoClose:false,signal,highWaterMark:256*1024})) hash.update(chunk);
+  assertUnchanged(pin);
+  return hash;
+}
+
+async function saveLayer({dir,descriptor,partial,readLayer,signal,progress}){
+  const destination=join(dir.path,blob(descriptor)),path=destination+'.part';
+  let fd,identity,response,discard=false,count=Number(partial?.id.size??0);
   try{
     assertPinned(dir);
-    fd=await open(path,'wx',0o600);
+    if(partial) assertPinned(partial);
+    fd=await open(path,partial?constants.O_RDWR|(constants.O_NOFOLLOW??0):'wx+',0o600);
     identity=await fd.stat({bigint:true});
-    if(!sameIdentity(pinPath(path,'file').id,identity)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
-    for await(const data of response.body){
+    if(identity.size!==BigInt(count)||!sameIdentity(partial?assertPinned(partial):pinPath(path,'file').id,identity))
+      throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    let digest=count?await hashLocal(fd,partial,signal):createHash('sha256');
+    signal.throwIfAborted();
+    if(count<descriptor.size){
+      response=await readLayer(descriptor,signal,count);
+      const start=responseOffset(response,count,descriptor.size);
+      signal.throwIfAborted();
+      if(partial) assertUnchanged(partial);
+      // 伺服器可忽略 Range。先驗證完整回應的標頭，再從零開始，絕不把 200 接到前綴上。
+      if(start!==count){
+        await fd.truncate(0);
+        digest=createHash('sha256');
+        count=0;
+        progress(0);
+        if(diskAvailable(dir.path)<descriptor.size+reserveBytes) throw fail('MODEL_LIBRARY_FULL');
+      }
+    }
+    for await(const data of response?.body??[]){
       signal.throwIfAborted();
       if(count+data.length>descriptor.size) throw fail('MODEL_LAYER_MISMATCH');
       const bytes=Buffer.from(data);
       let offset=0;
       while(offset<bytes.length){
-        const {bytesWritten}=await fd.write(bytes,offset,bytes.length-offset,null);
+        const {bytesWritten}=await fd.write(bytes,offset,bytes.length-offset,count+offset);
         if(!bytesWritten) throw fail('MODEL_LIBRARY_UNAVAILABLE');
         offset+=bytesWritten;
       }
@@ -104,18 +160,26 @@ async function saveLayer({dir,descriptor,response,signal,progress}){
       count+=bytes.length;
       progress(count);
     }
-    if(count!==descriptor.size||'sha256:'+digest.digest('hex')!==descriptor.digest) throw fail('MODEL_LAYER_MISMATCH');
+    signal.throwIfAborted();
+    if(count!==descriptor.size) throw Error('MODEL_TRANSFER_INCOMPLETE');
+    if('sha256:'+digest.digest('hex')!==descriptor.digest){
+      discard=true;
+      throw fail('MODEL_LAYER_MISMATCH');
+    }
     await fd.sync();
-    assertPinned(dir);
-    if(!sameIdentity(pinPath(path,'file').id,identity)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
     await fd.close();fd=null;
-    if(existsSync(destination)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    signal.throwIfAborted();
+    assertPinned(dir);
+    const final=pinPath(path,'file').id;
+    if(!sameIdentity(final,identity)||final.size!==BigInt(count)||existsSync(destination)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
     renameSync(path,destination);
-    verified=true;
+    const saved=pinPath(destination,'file');
+    if(!sameIdentity(saved.id,identity)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    return saved;
   } finally {
-    await response.body.cancel().catch(()=>{});
+    await response?.body?.cancel().catch(()=>{});
     await fd?.close();
-    if(!verified&&identity){
+    if(discard){
       assertPinned(dir);
       if(!sameIdentity(pinPath(path,'file').id,identity)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
       unlinkSync(path);
@@ -129,21 +193,14 @@ async function verifyLocalLayer(path,descriptor,signal){
   const fd=await open(path,readFlags);
   try{
     if(!sameIdentity(pin.id,await fd.stat({bigint:true}))) throw fail('MODEL_LAYER_MISMATCH');
-    const hash=createHash('sha256');
-    for await(const chunk of fd.createReadStream({autoClose:false,signal,highWaterMark:256*1024})) hash.update(chunk);
-    const current=assertPinned(pin);
-    if(current.mtimeNs!==pin.id.mtimeNs||current.ctimeNs!==pin.id.ctimeNs||
-       'sha256:'+hash.digest('hex')!==descriptor.digest) throw fail('MODEL_LAYER_MISMATCH');
+    const hash=await hashLocal(fd,pin,signal);
+    if('sha256:'+hash.digest('hex')!==descriptor.digest) throw fail('MODEL_LAYER_MISMATCH');
   }finally{await fd.close();}
 }
 
 export function openModelLibrary(directory,{catalog=createCatalog(),limits=modelLibraryLimits}={}){
   const {root,release}=openDirectory(directory);
   let active,closed=false;
-  function diskAvailable(){
-    const fs=statfsSync(root.path,{bigint:true});
-    return Number(fs.bavail*fs.bsize);
-  }
   function entries(){
     assertPinned(root);
     const names=readdirSync(root.path).filter(name=>name!==libraryMarker&&name!=='maintenance.lock');
@@ -157,36 +214,36 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
   }
   function list(){
     const current=entries();
-    return {enabled:true,limits,availableBytes:diskAvailable(),reserveBytes,
+    return {enabled:true,limits,availableBytes:diskAvailable(root.path),reserveBytes,
       allocatedBytes:current.reduce((sum,row)=>sum+row.record.size,0),
       active:active?.digest??null,installing:active?.installing??false,transferred:active?.installing?active.received:null,
       verifying:active?.verifying??false,
-      jobs:current.map(({record,ready,failure,removing})=>({
+      jobs:current.map(({record,dir,ready,failure,removing})=>({
       ...record,state:removing?'REMOVAL_PENDING':ready?'READY':active?.digest===record.digest?'DOWNLOADING':'INCOMPLETE',
       received:ready?record.size:active?.digest===record.digest?active.received:null,
+      savedBytes:!removing&&!ready&&active?.digest!==record.digest?savedBytes(dir,record):null,
       failure:ready||active?.digest===record.digest?null:failure
     })).sort((a,b)=>b.createdAt-a.createdAt)};
   }
 
-  async function transfer(operation,model,dir,bytes){
+  async function transfer(operation,model,dir,bytes,partials,completed){
     let received=bytes;
     const session=AbortSignal.any([operation.controller.signal,AbortSignal.timeout(
       Math.max(30*60_000,Math.ceil(model.size/(8*1024**2))*1000+120_000))]);
     for(const descriptor of model.approvedLayers){
       session.throwIfAborted();
       const path=join(dir.path,blob(descriptor));
-      if(existsSync(path)) continue;
-      const partial=path+'.part';
-      if(existsSync(partial)){
-        const old=pinPath(partial,'file');
-        assertPinned(dir);assertPinned(old);unlinkSync(old.path);
-      }
+      if(completed.has(path)) continue;
+      if(existsSync(path)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+      const partial=partials.get(path);
+      received-=Number(partial?.id.size??0);
       const signal=AbortSignal.any([session,AbortSignal.timeout(
         Math.max(15*60_000,Math.ceil(descriptor.size/(8*1024**2))*1000+90_000))]);
-      const response=await model.readLayer(descriptor,signal);
-      await saveLayer({dir,descriptor,response,signal,progress:count=>{operation.received=received+count;}});
+      const saved=await saveLayer({dir,descriptor,partial,readLayer:model.readLayer,signal,progress:count=>{operation.received=received+count;}});
+      completed.set(path,saved);
       received+=descriptor.size;
     }
+    for(const pin of completed.values()) assertUnchanged(pin);
     session.throwIfAborted();
     assertPinned(dir);
     writeNewJson(join(dir.path,'ready.json'),{digest:model.digest,size:model.size});
@@ -215,16 +272,26 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
         throw fail('MODEL_LIBRARY_FULL');
       if(prior&&(prior.record.name!==name||prior.record.size!==model.size)) throw fail('MODEL_DOWNLOAD_CHANGED');
       let received=0;
+      const partials=new Map(),completed=new Map();
       if(prior){
         inspectManifest(prior.dir,prior.record);
         const stale=join(prior.dir.path,'ready.json');
         if(existsSync(stale)){const pin=pinPath(stale,'file');assertPinned(pin);unlinkSync(pin.path);}
         for(const descriptor of model.approvedLayers){
           const path=join(prior.dir.path,blob(descriptor));
-          if(!existsSync(path)) continue;
+          if(!existsSync(path)){
+            if(existsSync(path+'.part')){
+              const partial=pinPath(path+'.part','file');
+              if(partial.id.size>BigInt(descriptor.size)) throw fail('MODEL_LAYER_MISMATCH');
+              received+=Number(partial.id.size);
+              partials.set(path,partial);
+            }
+            continue;
+          }
           const pin=pinPath(path,'file');
           try{
             await verifyLocalLayer(path,descriptor,operation.controller.signal);
+            completed.set(path,pin);
             received+=descriptor.size;
           }catch(error){
             if(error.code!=='MODEL_LAYER_MISMATCH') throw error;
@@ -233,7 +300,7 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
           }
         }
       }
-      if(diskAvailable()<model.size-received+reserveBytes) throw fail('MODEL_LIBRARY_FULL');
+      if(diskAvailable(root.path)<model.size-received+reserveBytes) throw fail('MODEL_LIBRARY_FULL');
       check();
       operation.controller.signal.throwIfAborted();
       let dir=prior?.dir;
@@ -259,7 +326,7 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
       }
       operation.received=received;
       downloading=true;
-      void transfer(operation,model,dir,received).catch(error=>{
+      void transfer(operation,model,dir,received,partials,completed).catch(error=>{
         operation.failure=operation.controller.signal.aborted?'CANCELLED':error.code==='MODEL_LAYER_MISMATCH'?'MISMATCH':'DOWNLOAD_FAILED';
         try{
           assertPinned(dir);

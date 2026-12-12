@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {setTimeout} from 'node:timers/promises';
-import {mkdirSync,renameSync,unlinkSync} from 'node:fs';
+import {mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
 import {digest} from '../tools/files.mjs';
@@ -77,6 +77,78 @@ async function wait(library,state){
   }
   assert.fail('library did not reach '+state);
 }
+
+test('a stopped transfer resumes only missing bytes after restart and still verifies the whole layer',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-resume-',[
+    join('library','library.json'),
+    ...['record.json','manifest.json','ready.json','failure.json',configName,weightName,weightName+'.part'].map(file=>join('library',identity,file)),
+  ]);
+  const root=prepareModelLibraryDirectory(join(fixture.root,'library'));
+  const file=join(root,identity,weightName),offset=Math.floor(weights.length*0.75),ranges=[];
+  let mode='cancel',transferred=0;
+  const catalog=createCatalog({fetchImpl:async (input,init)=>{
+    const {origin,pathname}=new URL(input);
+    if(pathname.endsWith('/manifests/tiny')) return new Response(manifest);
+    if(pathname.endsWith('/blobs/sha256:'+digest(config))) return new Response(config);
+    ranges.push(init.headers.Range??null);
+    if(mode==='cancel') return new Response(new ReadableStream({start(controller){
+      controller.enqueue(weights.subarray(0,offset));
+      init.signal.addEventListener('abort',()=>controller.error(init.signal.reason),{once:true});
+    }}));
+    if(mode==='full') return new Response(weights,{headers:{'content-length':String(weights.length)}});
+    if(mode==='short') return new Response(weights.subarray(0,offset));
+    if(mode==='redirect'&&origin==='https://registry.ollama.ai'){
+      const hash=digest(weights);
+      return new Response(null,{status:307,headers:{location:'https://dd20bb891979d25aebc8bec07b2b3bbc.r2.cloudflarestorage.com/ollama/docker/registry/v2/blobs/sha256/'+hash.slice(0,2)+'/'+hash+'/data'}});
+    }
+    const rest=weights.subarray(offset);
+    transferred+=rest.length;
+    return new Response(rest,{status:206,headers:{
+      'content-length':String(rest.length),
+      'content-range':'bytes '+(mode==='wrong'?0:offset)+'-'+(weights.length-1)+'/'+weights.length,
+    }});
+  }});
+  let library=openModelLibrary(root,{catalog});
+  t.after(async()=>{
+    await library.close();
+    for(const folder of [root,join(root,identity)]) await fixture.recordDirectory(folder);
+    await fixture.clean();
+  });
+  await library.start(plan);
+  for(let i=0;i<150&&library.list().jobs[0]?.received!==config.length+offset;i++) await setTimeout(10);
+  library.cancel(identity);
+  assert.equal((await wait(library,'INCOMPLETE')).failure,'CANCELLED');
+  await library.close();library=openModelLibrary(root,{catalog});
+  assert.equal(library.list().jobs[0].savedBytes,config.length+offset);
+  assert.deepEqual(readFileSync(file+'.part'),weights.subarray(0,offset));
+  await assert.rejects(library.install(identity,()=>assert.fail()),{code:'MODEL_DOWNLOAD_CHANGED'});
+  mode='wrong';await library.start(plan);
+  assert.equal((await wait(library,'INCOMPLETE')).failure,'MISMATCH');
+  assert.deepEqual(readFileSync(file+'.part'),weights.subarray(0,offset));
+  mode='redirect';transferred=0;await library.start(plan);
+  await wait(library,'READY');
+  assert.deepEqual(ranges,[null,...Array(3).fill('bytes='+offset+'-')]);
+  assert.equal(transferred,weights.length-offset);
+  assert.deepEqual(readFileSync(file),weights);
+  library.remove(identity);
+  mode='short';await library.start(plan);
+  assert.equal((await wait(library,'INCOMPLETE')).savedBytes,config.length+offset);
+  writeFileSync(file+'.part',Buffer.alloc(offset));
+  mode='resume';await library.start(plan);
+  assert.equal((await wait(library,'INCOMPLETE')).failure,'MISMATCH');
+  assert.equal(library.list().jobs[0].savedBytes,config.length);
+  mode='short';await library.start(plan);
+  await wait(library,'INCOMPLETE');
+  mode='full';await library.start(plan);
+  await wait(library,'READY');
+  assert.equal(ranges.at(-1),'bytes='+offset+'-');
+  assert.deepEqual(readFileSync(file),weights);
+  // 當機點可能在寫完最後一個位元組與更名之間。重啟後應本機驗證，不必重新傳輸。
+  renameSync(file,file+'.part');
+  const before=ranges.length;
+  await library.start(plan);await wait(library,'READY');
+  assert.equal(ranges.length,before);
+});
 
 test('model library refuses drift, cancels, verifies downloads, resumes intact layers and exports exclusively',async t=>{
   const storagePaths=['library','library/'+identity,'store','store/blobs','store/manifests','store/manifests/registry.ollama.ai',

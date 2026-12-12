@@ -40,6 +40,8 @@ export function createModelLibrary({el,node,get,post,gib}){
         }else{
           const reason={CANCELLED:'已取消',MISMATCH:'模型層核對失敗',DOWNLOAD_FAILED:'傳輸失敗'}[row.failure];
           if(reason) item.append(node('span',' · '+reason));
+          if(row.state==='INCOMPLETE'&&row.savedBytes>0)
+            item.append(node('p','已保留 '+Math.floor(100*row.savedBytes/row.size)+'%，尚待完整驗證。來源若不支援續傳，會重新下載該層。','muted'));
           item.append(node('p','SHA-256 '+row.digest,'muted'));
           if(installing){
             const progress=node('progress');progress.max=row.size;progress.value=result.transferred??0;

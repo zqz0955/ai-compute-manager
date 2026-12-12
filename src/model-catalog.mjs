@@ -53,8 +53,10 @@ function snapshotRow(row) {
   };
 }
 
-async function registryBlob(base, descriptor, fetchImpl, signal) {
-  const get=url=>fetchImpl(url,{headers:{Accept:'application/octet-stream, application/json','Accept-Encoding':'identity'},signal,
+async function registryBlob(base, descriptor, fetchImpl, signal, offset=0) {
+  const headers={Accept:'application/octet-stream, application/json','Accept-Encoding':'identity'};
+  if(offset) headers.Range='bytes='+offset+'-';
+  const get=url=>fetchImpl(url,{headers,signal,
     method:'GET',credentials:'omit',redirect:'manual',cache:'no-store'});
   let response=await get(base+'/blobs/'+descriptor.digest);
   if(![302,307].includes(response.status)) return response;
@@ -124,7 +126,7 @@ async function registryModel(name, fetchImpl, library=false) {
     compatibility: reason || (minimumVersion ? 'Ollama GGUF，最低版本 ' + minimumVersion : 'Ollama GGUF，官方設定未宣告最低版本'),
     minimumVersion, format, installable: reason === null, reason, limitations, origin: 'official-registry',
     approvedLayers: [manifest.config, ...manifest.layers].map(({digest,size})=>({digest,size})),
-    ...(library ? {raw,readLayer:(item,transferSignal)=>registryBlob(base,item,fetchImpl,transferSignal)} : {}),
+    ...(library ? {raw,readLayer:(item,transferSignal,offset)=>registryBlob(base,item,fetchImpl,transferSignal,offset)} : {}),
     ...(curated ? { modelCard: curated.modelCard } : {}),
   };
 }
