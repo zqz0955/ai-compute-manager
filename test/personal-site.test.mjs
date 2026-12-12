@@ -12,69 +12,105 @@ import {createPrivateRoot} from '../tools/lock.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
 import {digest} from '../tools/files.mjs';
 
-test('全新 Windows 站點從唯讀盤點到設備排他授權；清場失敗跨重啟保留',
-  {skip:process.platform!=='win32'},async t=>{
+async function siteFixture(t){
+  const windows=process.platform==='win32',authority=windows?'windows':'linux';
+  const denied=windows?'DISPATCH_AUTHORITY_REQUIRED':'LINUX_PERSONAL_CUTOVER_REQUIRED';
   const files=['site.json','key','known_hosts','pending.json'].map(name=>join('site',name));
   const fixture=await createWorkspaceFixture('jcm-fresh-site-',files);
   t.after(()=>fixture.clean());
   const dir=createPrivateRoot(join(fixture.root,'site'));await fixture.recordDirectory(dir);
   const key=join(dir,'key'),knownHosts=join(dir,'known_hosts'),site=join(dir,'site.json');
-  writeFileSync(key,'isolated fixture');writeFileSync(knownHosts,'isolated host fixture');
-  const ssh=join(process.env.SystemRoot,'System32','OpenSSH','ssh.exe');
+  writeFileSync(key,'isolated fixture',{mode:0o600});writeFileSync(knownHosts,'isolated host fixture',{mode:0o600});
+  const ssh=windows?join(process.env.SystemRoot,'System32','OpenSSH','ssh.exe'):'/usr/bin/ssh';
   const common={sshSha256:digest(readFileSync(ssh)),knownHosts,knownSha256:digest(readFileSync(knownHosts))};
   const model='sample',hash=digest(model),machineSha256=digest('fixture worker'),revocationSha256=digest('fixture authority');
   const node={id:'node',name:'node',ip:[192,168,0,1].join('.'),user:'executor',ollamaHost:'127.0.0.1',
     memoryKiB:4194304,models:{[model]:hash},machineSha256};
-  function open(configuration){writeFileSync(site,JSON.stringify(configuration));return openSshBackend(site);}
-  const monitor=open({version:2,...common,key,nodes:[node]});
-  await assert.rejects(monitor.generate({device:'node',model}),{code:'DISPATCH_AUTHORITY_REQUIRED'});
-  await assert.rejects(monitor.prepareGpuTrial(),{code:'GPU_OFFLOAD_UNVERIFIED'});
-  const config={version:4,...common,pending:join(dir,'pending.json')};
-  assert.throws(()=>open({...config,nodes:[{...node,key}]}),{code:'PERSONAL_SITE_UNAVAILABLE'});
+  function open(configuration){writeFileSync(site,JSON.stringify(configuration),{mode:0o600});return openSshBackend(site);}
+  const config={version:windows?4:3,...common,pending:join(dir,'pending.json')};
   const worker={...node,key,revocationSha256};
   const saved={...config,nodes:[worker]};
-  const backend=open(saved);
   const job={device:'node',model,digest:hash,messages:[{role:'user',content:'sample'}],context:2048,maxTokens:32};
-  await assert.rejects(backend.generate({...job,processor:'gpu'}),{code:'GPU_OFFLOAD_UNVERIFIED'});
   const publicModel={name:model,digest:hash,size:100,details:{context_length:2048},capabilities:['completion']};
   const tags={models:[publicModel]};
-  let owner='held',portBusy=false,terminal=true,dispatches=0;
+  const peer={owner:authority,portBusy:false,terminal:true,dispatches:0,after:[],checks:0};
+  let postflight=false;
   const spawn=t.mock.method(childProcess,'spawn',(_exe,args)=>{
     assert.ok(args.includes('StrictHostKeyChecking=yes'));assert.ok(args.includes('UserKnownHostsFile='+knownHosts));
-    const command=args.at(-1);let out='',code=0;
+    const command=args.at(-1);let out='',code=0,diagnostic='';
     if(command.includes('acm-dispatch-fence')){
       assert.ok(command.includes(revocationSha256));assert.ok(command.includes(machineSha256));
-      assert.ok(command.includes(' windows [a-f0-9]'));assert.ok(command.includes('127.0.0.1:11434'));
-      if(owner!=='windows') code=51;
+      assert.ok(command.includes(' '+authority+' [a-f0-9]'));assert.ok(command.includes('127.0.0.1:11434'));
+      if(peer.owner!==authority) code=51;
       else if(command.includes('--data-binary @-')){
         assert.ok(command.includes('flock -n 9'));assert.ok(command.includes('MemAvailable'));
-        assert.ok(command.includes('acm-nx-h3'));dispatches++;
+        assert.ok(command.includes('acm-nx-h3'));peer.dispatches++;postflight=true;
         out='HTTP/1.1 200 OK\r\n\r\n'+JSON.stringify({model,done:false,message:{role:'assistant',content:'ok'}})+'\n';
-        if(terminal) out+=JSON.stringify({model,done:true,done_reason:'stop'})+'\n';
+        if(peer.terminal) out+=JSON.stringify({model,done:true,done_reason:'stop'})+'\n';
+        code=peer.dispatchError??0;
+      }else if(postflight){
+        peer.checks++;
+        code=peer.after.shift()??0;
+        if(code===255) diagnostic=peer.diagnostic??'Connection reset by peer';
+        if(!code) postflight=false;
       }
     }else if(command.includes('/proc/stat')) out=JSON.stringify({availableKiB:9000000});
     else if(command.endsWith(' inventory')) out=JSON.stringify({tags,ps:{models:[]}});
     else if(command.includes('HTTPConnection')) out=JSON.stringify(tags);
     else throw Error('UNEXPECTED_FIXTURE_COMMAND');
     const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stderr:new PassThrough(),stdout:new PassThrough()});
-    setImmediate(()=>{child.stdout.end(out);child.stderr.end();child.emit('close',code);});return child;
+    setImmediate(()=>{child.stdout.end(out);child.stderr.end(diagnostic);child.emit('close',code);});return child;
   });
   const connect=t.mock.method(net,'connect',()=>{
     const socket=Object.assign(new EventEmitter(),{setTimeout(){},destroy(){}});
-    setImmediate(()=>portBusy?socket.emit('connect'):socket.emit('error',Object.assign(Error(),{code:'ECONNREFUSED'})));
+    setImmediate(()=>peer.portBusy?socket.emit('connect'):socket.emit('error',Object.assign(Error(),{code:'ECONNREFUSED'})));
     return socket;
   });
   syncBuiltinESMExports();
-  try{
-    assert.equal((await backend.devices())[0].models[0].eligible,false);
-    for(owner of ['held','linux']) await assert.rejects(backend.generate(job,()=>{}),{code:'DISPATCH_AUTHORITY_REQUIRED'});
-    owner='windows';portBusy=true;
-    await assert.rejects(backend.generate(job,()=>{}),{code:'FORMAL_STATE_NEEDS_CHECK'});
-    assert.equal(dispatches,0);portBusy=false;
-    assert.equal((await backend.generate(job,()=>{})).output,'ok');assert.equal(backend.hold(),null);
-    terminal=false;
-    await assert.rejects(backend.generate(job,()=>{}));
-    assert.equal(openSshBackend(site).hold(),'PERSONAL_PENDING_HOLD');
-    assert.equal(dispatches,2);
-  }finally{spawn.mock.restore();connect.mock.restore();syncBuiltinESMExports();}
+  t.after(()=>{spawn.mock.restore();connect.mock.restore();syncBuiltinESMExports();});
+  return {peer,job,denied,authority,open:()=>open(saved),reopen:()=>openSshBackend(site),
+    monitor:()=>open({version:2,...common,key,nodes:[node]}),unfenced:()=>open({...config,nodes:[{...node,key}]})};
+}
+
+test('新站點從唯讀盤點到設備排他授權，缺少完成幀跨重啟保留',async t=>{
+  const {peer,job,open,monitor,unfenced,reopen,authority,denied}=await siteFixture(t);
+  const reader=monitor();
+  await assert.rejects(reader.generate(job),{code:denied});
+  await assert.rejects(reader.prepareGpuTrial(),{code:'GPU_OFFLOAD_UNVERIFIED'});
+  assert.throws(unfenced,{code:'PERSONAL_SITE_UNAVAILABLE'});
+  const backend=open();
+  await assert.rejects(backend.generate({...job,processor:'gpu'}),{code:'GPU_OFFLOAD_UNVERIFIED'});
+  peer.owner='held';
+  assert.equal((await backend.devices())[0].models[0].eligible,false);
+  for(peer.owner of ['held',authority==='windows'?'linux':'windows']) await assert.rejects(backend.generate(job,()=>{}),{code:denied});
+  peer.owner=authority;peer.portBusy=true;
+  await assert.rejects(backend.generate(job,()=>{}),{code:'FORMAL_STATE_NEEDS_CHECK'});
+  assert.equal(peer.dispatches,0);peer.portBusy=false;
+  assert.equal((await backend.generate(job,()=>{})).output,'ok');assert.equal(backend.hold(),null);
+  peer.terminal=false;
+  await assert.rejects(backend.generate(job,()=>{}));
+  assert.equal(reopen().hold(),'PERSONAL_PENDING_HOLD');
+  assert.equal(peer.dispatches,2);assert.equal(peer.checks,1);
+});
+
+test('已收到可信終態，事後唯讀核對遇到連線重設可恢復，不重播推論',async t=>{
+  const {peer,job,open,reopen}=await siteFixture(t);
+  const backend=open(),chunks=[];
+  peer.after=[255,255];
+  const result=await backend.generate(job,chunk=>chunks.push(chunk));
+  assert.equal(result.output,'ok');assert.deepEqual(chunks,['ok']);
+  assert.equal(peer.dispatches,1);assert.equal(peer.checks,3);
+  assert.equal(reopen().hold(),null);
+});
+
+for(const [name,failures,checks] of [
+  ['持續斷線',{after:[255,255,255,0]},3],['派送途中失聯',{dispatchError:255},0],
+  ['事後授權改變',{after:[51,0]},1],['主機身分核對失敗',{after:[255,0],diagnostic:'Host key verification failed.'},1]
+]) test(name+'不重播、不放行、重開仍保留 HOLD',async t=>{
+  const {peer,job,open,reopen}=await siteFixture(t);
+  const backend=open();
+  Object.assign(peer,failures);
+  await assert.rejects(backend.generate(job,()=>{}),{held:true});
+  assert.equal(peer.dispatches,1);assert.equal(peer.checks,checks);
+  assert.equal(reopen().hold(),'PERSONAL_PENDING_HOLD');
 });
