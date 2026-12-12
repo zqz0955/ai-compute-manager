@@ -55,7 +55,18 @@ export async function createWorkspaceFixture(prefix, allowedFiles) {
       assert.ok(directories.has(dirname(path)));
       const id = await stat(path);
       assert.ok(id.isDirectory() && !id.isSymbolicLink());
+      if (directories.has(path)) assert.ok(same(id, directories.get(path)), '拒絕重新登記同名替換目錄');
       directories.set(path, id);
+    },
+    async recordRemovedDirectory(path) {
+      // 只有產品操作確實移除的末端目錄才可重新建立，拒絕採認預先放入的同名物件。
+      assert.notEqual(path, root);
+      assert.ok(directories.has(path) && directories.has(dirname(path)));
+      for (const objects of [directories, createdFiles, links])
+        for (const child of objects.keys()) assert.notEqual(dirname(child), path);
+      await assert.rejects(stat(path), {code:'ENOENT'});
+      directories.delete(path);
+      await verifyDirs();
     },
     async recordLink(path) {
       assert.ok(directories.has(dirname(path)) && (await stat(path)).isSymbolicLink());

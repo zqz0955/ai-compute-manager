@@ -113,24 +113,28 @@ function assertUnchanged(pin){
     throw fail('MODEL_LAYER_MISMATCH');
 }
 
-async function hashLocal(fd,pin,signal){
-  const hash=createHash('sha256');
-  for await(const chunk of fd.createReadStream({autoClose:false,signal,highWaterMark:256*1024})) hash.update(chunk);
+async function verifyLocalLayer(pin,descriptor,signal){
+  if(pin.id.size!==BigInt(descriptor.size)) throw fail('MODEL_LAYER_MISMATCH');
+  const fd=await open(pin.path,readFlags);
+  try{
+    if(!sameIdentity(pin.id,await fd.stat({bigint:true}))) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    const hash=createHash('sha256');
+    for await(const chunk of fd.createReadStream({autoClose:false,signal,highWaterMark:256*1024})) hash.update(chunk);
+    if('sha256:'+hash.digest('hex')!==descriptor.digest) throw fail('MODEL_LAYER_MISMATCH');
+  }finally{await fd.close();}
   assertUnchanged(pin);
-  return hash;
 }
 
 async function saveLayer({dir,descriptor,partial,readLayer,signal,progress}){
   const destination=join(dir.path,blob(descriptor)),path=destination+'.part';
-  let fd,identity,response,discard=false,count=Number(partial?.id.size??0);
+  let fd,identity,response,discard,count=Number(partial?.id.size??0);
   try{
     assertPinned(dir);
     if(partial) assertPinned(partial);
-    fd=await open(path,partial?constants.O_RDWR|(constants.O_NOFOLLOW??0):'wx+',0o600);
+    fd=await open(path,partial?constants.O_WRONLY|(constants.O_NOFOLLOW??0):'wx',0o600);
     identity=await fd.stat({bigint:true});
     if(identity.size!==BigInt(count)||!sameIdentity(partial?assertPinned(partial):pinPath(path,'file').id,identity))
       throw fail('MODEL_LIBRARY_UNAVAILABLE');
-    let digest=count?await hashLocal(fd,partial,signal):createHash('sha256');
     signal.throwIfAborted();
     if(count<descriptor.size){
       response=await readLayer(descriptor,signal,count);
@@ -140,7 +144,6 @@ async function saveLayer({dir,descriptor,partial,readLayer,signal,progress}){
       // 伺服器可忽略 Range。先驗證完整回應的標頭，再從零開始，絕不把 200 接到前綴上。
       if(start!==count){
         await fd.truncate(0);
-        digest=createHash('sha256');
         count=0;
         progress(0);
         if(diskAvailable(dir.path)<descriptor.size+reserveBytes) throw fail('MODEL_LIBRARY_FULL');
@@ -156,46 +159,39 @@ async function saveLayer({dir,descriptor,partial,readLayer,signal,progress}){
         if(!bytesWritten) throw fail('MODEL_LIBRARY_UNAVAILABLE');
         offset+=bytesWritten;
       }
-      digest.update(bytes);
       count+=bytes.length;
       progress(count);
     }
     signal.throwIfAborted();
     if(count!==descriptor.size) throw Error('MODEL_TRANSFER_INCOMPLETE');
-    if('sha256:'+digest.digest('hex')!==descriptor.digest){
-      discard=true;
-      throw fail('MODEL_LAYER_MISMATCH');
-    }
     await fd.sync();
     await fd.close();fd=null;
+    // 前綴可能在接收尾段時被等長改寫。關閉寫入把手後，只對要發布的完整檔案計算一次摘要。
+    const complete=pinPath(path,'file');
+    if(!sameIdentity(complete.id,identity)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    try{await verifyLocalLayer(complete,descriptor,signal);}
+    catch(error){
+      if(error.code==='MODEL_LAYER_MISMATCH') discard=complete;
+      throw error;
+    }
     signal.throwIfAborted();
     assertPinned(dir);
-    const final=pinPath(path,'file').id;
-    if(!sameIdentity(final,identity)||final.size!==BigInt(count)||existsSync(destination)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    assertUnchanged(complete);
+    if(existsSync(destination)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
     renameSync(path,destination);
     const saved=pinPath(destination,'file');
-    if(!sameIdentity(saved.id,identity)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+    if(!sameIdentity(saved.id,identity)||saved.id.size!==complete.id.size||saved.id.mtimeNs!==complete.id.mtimeNs)
+      throw fail('MODEL_LIBRARY_UNAVAILABLE');
     return saved;
   } finally {
     await response?.body?.cancel().catch(()=>{});
     await fd?.close();
     if(discard){
       assertPinned(dir);
-      if(!sameIdentity(pinPath(path,'file').id,identity)) throw fail('MODEL_LIBRARY_UNAVAILABLE');
+      assertUnchanged(discard);
       unlinkSync(path);
     }
   }
-}
-
-async function verifyLocalLayer(path,descriptor,signal){
-  const pin=pinPath(path,'file');
-  if(pin.id.size!==BigInt(descriptor.size)) throw fail('MODEL_LAYER_MISMATCH');
-  const fd=await open(path,readFlags);
-  try{
-    if(!sameIdentity(pin.id,await fd.stat({bigint:true}))) throw fail('MODEL_LAYER_MISMATCH');
-    const hash=await hashLocal(fd,pin,signal);
-    if('sha256:'+hash.digest('hex')!==descriptor.digest) throw fail('MODEL_LAYER_MISMATCH');
-  }finally{await fd.close();}
 }
 
 export function openModelLibrary(directory,{catalog=createCatalog(),limits=modelLibraryLimits}={}){
@@ -290,13 +286,13 @@ export function openModelLibrary(directory,{catalog=createCatalog(),limits=model
           }
           const pin=pinPath(path,'file');
           try{
-            await verifyLocalLayer(path,descriptor,operation.controller.signal);
+            await verifyLocalLayer(pin,descriptor,operation.controller.signal);
             completed.set(path,pin);
             received+=descriptor.size;
           }catch(error){
             if(error.code!=='MODEL_LAYER_MISMATCH') throw error;
             check();operation.controller.signal.throwIfAborted();
-            assertPinned(pin);unlinkSync(pin.path);
+            assertUnchanged(pin);unlinkSync(pin.path);
           }
         }
       }

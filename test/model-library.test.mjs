@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {setTimeout} from 'node:timers/promises';
-import {mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import {closeSync,mkdirSync,openSync,readFileSync,renameSync,statSync,unlinkSync,writeFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
 import {digest} from '../tools/files.mjs';
@@ -84,8 +84,9 @@ test('a stopped transfer resumes only missing bytes after restart and still veri
     ...['record.json','manifest.json','ready.json','failure.json',configName,weightName,weightName+'.part'].map(file=>join('library',identity,file)),
   ]);
   const root=prepareModelLibraryDirectory(join(fixture.root,'library'));
+  await fixture.recordDirectory(root);
   const file=join(root,identity,weightName),offset=Math.floor(weights.length*0.75),ranges=[];
-  let mode='cancel',transferred=0;
+  let mode='cancel',transferred=0,changed=false;
   const catalog=createCatalog({fetchImpl:async (input,init)=>{
     const {origin,pathname}=new URL(input);
     if(pathname.endsWith('/manifests/tiny')) return new Response(manifest);
@@ -103,7 +104,19 @@ test('a stopped transfer resumes only missing bytes after restart and still veri
     }
     const rest=weights.subarray(offset);
     transferred+=rest.length;
-    return new Response(rest,{status:206,headers:{
+    const body=mode==='alter'?new ReadableStream({
+      start(controller){controller.enqueue(rest);},
+      async pull(controller){
+        // 等尾段已落盤才等長改寫前綴，確定測到傳輸與 READY 之間的空窗。
+        for(let i=0;i<100&&statSync(file+'.part').size!==weights.length;i++) await setTimeout(5);
+        assert.equal(statSync(file+'.part').size,weights.length);
+        const other=openSync(file+'.part','r+');
+        try{writeSync(other,Buffer.from('X'),0,1,0);}finally{closeSync(other);}
+        changed=true;
+        controller.close();
+      }
+    }):rest;
+    return new Response(body,{status:206,headers:{
       'content-length':String(rest.length),
       'content-range':'bytes '+(mode==='wrong'?0:offset)+'-'+(weights.length-1)+'/'+weights.length,
     }});
@@ -111,10 +124,10 @@ test('a stopped transfer resumes only missing bytes after restart and still veri
   let library=openModelLibrary(root,{catalog});
   t.after(async()=>{
     await library.close();
-    for(const folder of [root,join(root,identity)]) await fixture.recordDirectory(folder);
     await fixture.clean();
   });
   await library.start(plan);
+  await fixture.recordDirectory(join(root,identity));
   for(let i=0;i<150&&library.list().jobs[0]?.received!==config.length+offset;i++) await setTimeout(10);
   library.cancel(identity);
   assert.equal((await wait(library,'INCOMPLETE')).failure,'CANCELLED');
@@ -131,8 +144,17 @@ test('a stopped transfer resumes only missing bytes after restart and still veri
   assert.equal(transferred,weights.length-offset);
   assert.deepEqual(readFileSync(file),weights);
   library.remove(identity);
+  await fixture.recordRemovedDirectory(join(root,identity));
   mode='short';await library.start(plan);
+  await fixture.recordDirectory(join(root,identity));
   assert.equal((await wait(library,'INCOMPLETE')).savedBytes,config.length+offset);
+  mode='alter';await library.start(plan);
+  for(let i=0;i<100&&library.list().active;i++) await setTimeout(10);
+  assert.equal(changed,true);
+  assert.equal(library.list().jobs[0].state,'INCOMPLETE');
+  assert.equal(library.list().jobs[0].failure,'MISMATCH');
+  mode='short';await library.start(plan);
+  await wait(library,'INCOMPLETE');
   writeFileSync(file+'.part',Buffer.alloc(offset));
   mode='resume';await library.start(plan);
   assert.equal((await wait(library,'INCOMPLETE')).failure,'MISMATCH');
@@ -151,13 +173,14 @@ test('a stopped transfer resumes only missing bytes after restart and still veri
 });
 
 test('model library refuses drift, cancels, verifies downloads, resumes intact layers and exports exclusively',async t=>{
-  const storagePaths=['library','library/'+identity,'store','store/blobs','store/manifests','store/manifests/registry.ollama.ai',
+  const storagePaths=['store','store/blobs','store/manifests','store/manifests/registry.ollama.ai',
     'store/manifests/registry.ollama.ai/library','store/manifests/registry.ollama.ai/library/fixture'];
   const fixture=await createWorkspaceFixture('jcm-model-library-',[
     join('library','library.json'),...['record.json','manifest.json','ready.json','failure.json',configName,weightName].map(file=>join('library',identity,file)),
     join('store','blobs',configName),join('store','blobs',weightName),join('store','manifests','registry.ollama.ai','library','fixture','tiny')
   ]);
   const root=prepareModelLibraryDirectory(join(fixture.root,'library'));
+  await fixture.recordDirectory(root);
   let weightsMode='WAIT',layersRead=0,configReads=0;
   const catalog=createCatalog({fetchImpl:async (input,init)=>{
     const {origin,pathname}=new URL(input);
@@ -177,9 +200,6 @@ test('model library refuses drift, cancels, verifies downloads, resumes intact l
   let library=openModelLibrary(root,{catalog});
   t.after(async()=>{
     await library?.close();
-    for(const folder of storagePaths){
-      try{await fixture.recordDirectory(join(fixture.root,folder));}catch(error){if(error.code!=='ENOENT') throw error;}
-    }
     await fixture.clean();
   });
   assert.throws(()=>openModelLibrary(root,{catalog}),/INSTALLATION_LOCKED/);
@@ -189,6 +209,7 @@ test('model library refuses drift, cancels, verifies downloads, resumes intact l
   await assert.rejects(library.start({...plan,maxBytes:plan.maxBytes-1}),{code:'MODEL_DOWNLOAD_CHANGED'});
   assert.equal(layersRead,0);
   assert.equal((await library.start(plan)).state,'DOWNLOADING');
+  await fixture.recordDirectory(join(root,identity));
   for(let attempt=0;!layersRead&&attempt<200;attempt++) await setTimeout(10);
   assert.equal(layersRead,1);
   library.cancel(identity);
@@ -217,10 +238,14 @@ test('model library refuses drift, cancels, verifies downloads, resumes intact l
   assert.equal((await wait(library,'READY')).received,plan.maxBytes);
   const store=join(fixture.root,'store');
   assert.equal(installLibraryModel(root,identity,store).status,'MODEL_INSTALLED_PRIVATE');
+  for(const folder of storagePaths) await fixture.recordDirectory(join(fixture.root,folder));
   assert.throws(()=>installLibraryModel(root,identity,store),{code:'CONFLICT'});
   renameSync(join(root,identity),join(root,'.removing-'+identity));
+  await fixture.recordRemovedDirectory(join(root,identity));
+  await fixture.recordDirectory(join(root,'.removing-'+identity));
   assert.equal((await wait(library,'REMOVAL_PENDING')).state,'REMOVAL_PENDING');
   await assert.rejects(library.start(plan),{code:'CONFLICT'});
   assert.equal(library.remove(identity).state,'REMOVED');
+  await fixture.recordRemovedDirectory(join(root,'.removing-'+identity));
   assert.deepEqual(library.list().jobs,[]);
 });
