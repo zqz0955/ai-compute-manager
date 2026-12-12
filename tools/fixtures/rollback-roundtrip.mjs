@@ -41,9 +41,10 @@ async function visit(source,slot,verify){
   try{
     const {host,port}=service.info;
     assert.equal(host,'127.0.0.1');
+    const origin='http://127.0.0.1:'+port;
     async function api(path,{key=owner,status=200,body,method=body?'POST':'GET'}={}){
-      const response=await fetch('http://127.0.0.1:'+port+path,{method,redirect:'error',signal:AbortSignal.timeout(6000),
-        headers:{authorization:'Bearer '+key,...(body?{'content-type':'application/json'}:{})},
+      const response=await fetch(origin+path,{method,redirect:'error',signal:AbortSignal.timeout(6000),
+        headers:{origin,authorization:'Bearer '+key,...(body?{'content-type':'application/json'}:{})},
         body:body?JSON.stringify(body):undefined});
       assert.equal(response.status,status,path);
       return response.json();
