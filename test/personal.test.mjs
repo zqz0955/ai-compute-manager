@@ -394,6 +394,56 @@ test('Ollama 標準 tags 以 show 補齊能力，派送拒絕名稱或內容變�
   assert.equal((await worker({[name]:digest},name,String(size),'4096')).code,1);
 });
 
+test('歷史列表可越過 100 筆，有新工作插入時不重複、不洩漏提示或回覆',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-history-pages-', ['personal.sqlite','personal.sqlite-journal']);
+  const store=openPersonalStore(fixture.root);
+  const personal=createPersonalApi({store});
+  const auth=(id,scopes)=>({id,sha256:digest(id.repeat(43)),scopes,expiresAt:Date.now()+60_000});
+  const server=createHttpApp({controller:{},mode:'read-only',personal,tokens:[auth('a',['personal:read']),auth('b',['personal:run'])]});
+  t.after(async()=>{
+    await new Promise(resolve=>server.close(resolve));
+    await personal.close();await fixture.clean();
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const request=(name,tail='',id='a',method='GET')=>fetch('http://127.0.0.1:'+server.address().port+'/acm/v2/'+name+tail,
+    {method,headers:{authorization:'Bearer '+id.repeat(43)}});
+  const history={tasks:[],comparisons:[],threads:[]};
+  function insert(){
+    const pair=store.createComparison('compare');
+    const job=store.begin({device:'worker',model:'sample',thread:pair.left_thread,prompt:'private-input'});
+    store.finish(job.id,'SUCCEEDED','private-output',{},null);
+    history.tasks.unshift(job.id);history.comparisons.unshift(pair.id);
+    history.threads.unshift(pair.right_thread,pair.left_thread);
+  }
+  for(let i=0;i<101;i++) insert();
+  for(const name of Object.keys(history)){
+    const expected=history[name].slice(),seen=[];
+    let tail='';
+    do{
+      const response=await request(name,tail);
+      assert.equal(response.status,200);
+      const body=await response.json();
+      assert.doesNotMatch(JSON.stringify(body),/private-input|private-output/);
+      assert.ok(body[name].length<=100&&body[name].length>0);
+      seen.push(...body[name].map(row=>row.id));
+      if(seen.length===100){
+        assert.equal(body.before,seen.at(-1));
+        insert();
+      }
+      if(seen.length>=expected.length){assert.equal(body.before,null);break;}
+      assert.equal(body.before,seen.at(-1));tail='?before='+body.before;
+    }while(true);
+    assert.deepEqual(seen,expected);
+    assert.equal((await request(name,tail,'b')).status,403);
+    assert.equal((await request(name,tail,'a','POST')).status,400);
+    assert.equal((await request(name,tail+'&before='+expected[0])).status,400);
+    assert.equal((await request(name,'?before=bad')).status,400);
+    const other=history[name==='threads'?'tasks':'threads'][0];
+    assert.deepEqual((await (await request(name,'?before='+other)).json())[name],[]);
+  }
+  assert.equal(store.tasks().length,100);
+});
+
 test('個人資料庫 v2 升級保留舊對話、雙軌配對與用量表',async t=>{
   const fixture=await createWorkspaceFixture('jcm-paired-migration-',['personal.sqlite','personal.sqlite-journal']);
   t.after(()=>fixture.clean());

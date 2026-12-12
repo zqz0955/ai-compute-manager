@@ -1,6 +1,7 @@
 import {renderMarkdown} from './personal-markdown.js';
 import {createApiCenter} from './personal-keys.js';
 import {createComparison} from './personal-comparison.js';
+import {historyPager} from './personal-history.js';
 import {createModelCatalog} from './personal-catalog.js';
 import {createModelLibrary} from './personal-library.js';
 import {resourceMetrics,renderResourceCharts} from './resource-charts.js';
@@ -12,7 +13,7 @@ const notice=message=>{el('notice').textContent=message;el('notice').hidden=!mes
 const fromLauncher=new URLSearchParams(location.hash.slice(1)).get('launch');
 if(fromLauncher) history.replaceState(null,'',location.pathname);
 let token='',nodes=[],thread=null,busy=false,workspaceState={},threadVersion=0,devicesVersion=0,threadView=null,chatJob=null;
-let tasks=[],taskVersion=0,historyVersion=0,activeListKey=null;
+let tasks=[],recentTasks=[],taskVersion=0,historyVersion=0,activeListKey=null;
 const pageButtons=[...document.querySelectorAll('[data-page]')];
 const states={SUCCEEDED:'完成',FAILED:'失敗',HOLD:'待核對',RUNNING:'執行中'};
 const errorNames={
@@ -150,6 +151,7 @@ function controls(){
   if(busy) el('compare-toggle').disabled=true;
   else if(!comparison.running) el('compare-toggle').disabled=false;
   for(const button of el('threads').querySelectorAll('button')) button.disabled=working;
+  threadPages.lock(working);
 }
 function modelParameters(){
   const selected=selectedModels().find(item=>item.name===model.value);
@@ -370,17 +372,26 @@ function renderThread(data,scroll=true){
   if(!prompts.childElementCount) prompts.append(node('p','選擇設備和模型，開始一段對話。','empty'));
   if(scroll) prompts.scrollTop=prompts.scrollHeight;
 }
-async function loadThreads(){
-  const {threads}=await get('/acm/v2/threads');
-  if(!token) return;
+const threadPages=historyPager({container:el('thread-pages'),path:'/acm/v2/threads',get,notice,render:renderThreads});
+function renderThreads({threads}){
   el('threads').replaceChildren(...threads.map(item=>{
-    const button=node('button',item.title,'thread'+(item.id===thread?' current':''));
+    const button=node('button',item.title,'thread');
     button.type='button';
-    if(item.id===thread) button.setAttribute('aria-current','true');
+    button.dataset.thread=item.id;
+    button.title=item.title+' · '+time(item.created);
     button.addEventListener('click',()=>void selectThread(item.id));
     return button;
   }));
-  controls();
+  el('threads').scrollTop=el('threads').scrollLeft=0;
+  markCurrentThread();controls();
+}
+function markCurrentThread(){
+  for(const button of el('threads').children){
+    const selected=button.dataset.thread===thread;
+    button.classList.toggle('current',selected);
+    if(selected) button.setAttribute('aria-current','true');
+    else button.removeAttribute('aria-current');
+  }
 }
 async function selectThread(id,changePage=true){
   if(busy||comparison.running||!token) return;
@@ -391,10 +402,19 @@ async function selectThread(id,changePage=true){
     thread=id;
     if(changePage){comparison.show(false);page('chat');}
     renderThread(data);
-    await loadThreads();
+    markCurrentThread();
     el('prompt').focus();
   }catch(error){notice(error.message);}
 }
+function taskOptions(select,items){
+  const ids=[...new Set(items.map(row=>row.device))];
+  deviceOptions(select,ids.map(id=>({id,label:nodes.find(row=>row.id===id)?.label??id})),'全部設備');
+}
+const taskPages=historyPager({container:el('task-pages'),path:'/acm/v2/tasks',get,notice,render:data=>{
+  tasks=data.tasks;
+  taskOptions('tasks-node',tasks);
+  renderTasks();
+}});
 function renderTasks(){
   const id=el('tasks-node').value,state=el('tasks-state').value;
   const filtered=tasks.filter(task=>(!id||task.device===id)&&(!state||task.state===state));
@@ -410,9 +430,11 @@ function renderTasks(){
       }else last.textContent='API';
       row.append(last);return row;
   }));
+}
+function renderPerformance(){
   const groups=new Map();
   const perfId=el('performance-node').value;
-  for(const task of tasks.filter(row=>(!perfId||row.device===perfId)&&row.state==='SUCCEEDED'&&row.metrics)){
+  for(const task of recentTasks.filter(row=>(!perfId||row.device===perfId)&&row.state==='SUCCEEDED'&&row.metrics)){
     const label=task.device+' / '+task.model+' · '+(task.metrics.processor??task.parameters?.processor??'未知').toUpperCase();
     const group=groups.get(label)??[];
     group.push(task.metrics);groups.set(label,group);
@@ -430,17 +452,22 @@ function renderTasks(){
     return row;
   }));
 }
-async function refreshTasks(){
+async function refreshTasks(automatic=false){
   if(!token||!visible('tasks')&&!visible('performance')) return;
   const version=++taskVersion;
   try{
-    const [history,activity]=await Promise.all([get('/acm/v2/tasks'),get('/acm/v2/activity')]);
-    if(version!==taskVersion||!token||!visible('tasks')&&!visible('performance')) return;
-    tasks=history.tasks;
-    const ids=[...new Set(tasks.map(row=>row.device))];
-    const options=ids.map(id=>({id,label:nodes.find(row=>row.id===id)?.label??id}));
-    for(const select of ['tasks-node','performance-node']) deviceOptions(select,options,'全部設備');
-    renderTasks();
+    if(visible('performance')){
+      const history=await get('/acm/v2/tasks');
+      if(version!==taskVersion||!token||!visible('performance')) return;
+      recentTasks=history.tasks;
+      taskOptions('performance-node',recentTasks);
+      renderPerformance();
+      return;
+    }
+    // 停留在舊頁時只輪詢執行中的工作，避免新任務讓歷史列表跳頁。
+    const reload=!taskPages.pending&&(!automatic||taskPages.first);
+    const [activity]=await Promise.all([get('/acm/v2/activity'),reload&&taskPages.load()]);
+    if(version!==taskVersion||!token||!visible('tasks')) return;
     const fingerprint=JSON.stringify(activity.jobs.map(job=>[job.id,job.cancelRequested]));
     if(activeListKey===fingerprint) return;
     activeListKey=fingerprint;
@@ -506,7 +533,7 @@ async function readStream(response,onDelta){
 
 const comparison=createComparison({el,node,get,post,request,readStream,combined,stateText,changed:()=>{
   controls();
-  if(!comparison.running){void loadThreads().catch(error=>notice(error.message));void refreshDevices();}
+  if(!comparison.running){void threadPages.load().catch(error=>notice(error.message));void refreshDevices();}
 }});
 
 el('composer').addEventListener('submit',async event=>{
@@ -526,7 +553,7 @@ el('composer').addEventListener('submit',async event=>{
       const created=await post('/acm/v2/threads',{title});
       thread=created.id;
       renderThread(created);
-      await loadThreads();
+      await threadPages.latest();
     }
     prompts.querySelector('.empty')?.remove();
     renderMessage('user',content);
@@ -549,10 +576,15 @@ el('composer').addEventListener('submit',async event=>{
   }catch(error){notice(error.message);}
   finally{
     busy=false;chatJob=null;controls();el('activity').hidden=true;
+    const epoch=threadVersion;
     if(thread){
-      try{renderThread(await get('/acm/v2/threads/'+thread));}
-      catch(error){notice(error.message);}
+      try{
+        const data=await get('/acm/v2/threads/'+thread);
+        if(!token||epoch!==threadVersion||busy) return;
+        renderThread(data);
+      }catch(error){if(token&&epoch===threadVersion) notice(error.message);}
     }
+    if(!token||epoch!==threadVersion) return;
     void refreshDevices();
     el('prompt').focus();
   }
@@ -568,7 +600,7 @@ async function login(value){
   if(!/^[A-Za-z0-9_-]{43}$/.test(value)){notice('存取憑證格式不符。');return;}
   token=value;
   try{
-    await loadThreads();
+    if(!await threadPages.latest()) return;
     sessionStorage.setItem(sessionKey,token);
     el('access-token').value='';
     connected(true);notice('');renderThread(null);page(routePage(),false);
@@ -577,6 +609,7 @@ async function login(value){
 el('login-form').addEventListener('submit',event=>{event.preventDefault();void login(el('access-token').value.trim());});
 el('sign-out').addEventListener('click',()=>{
   token='';thread=null;threadVersion++;devicesVersion++;historyVersion++;taskVersion++;nodes=[];tasks=[];activeListKey=null;workspaceState={};
+  recentTasks=[];threadPages.clear();taskPages.clear();
   sessionStorage.removeItem(sessionKey);el('threads').replaceChildren();renderThread(null);
   for(const id of ['overview-grid','overview-status','device-grid','monitor-grid','monitor-charts','monitor-samples','task-rows','active-jobs','performance-rows','management-archive-rows']) el(id).replaceChildren();
   el('prompt').value='';
@@ -600,7 +633,8 @@ el('refresh-monitor').addEventListener('click',()=>void refreshDevices());
 el('models-node').addEventListener('change',renderDevices);
 el('monitor-node').addEventListener('change',()=>{historyOptions();void refreshHistory();});
 for(const id of ['monitor-compare','monitor-range']) el(id).addEventListener('change',()=>void refreshHistory());
-for(const id of ['tasks-node','tasks-state','performance-node']) el(id).addEventListener('change',renderTasks);
+for(const id of ['tasks-node','tasks-state']) el(id).addEventListener('change',renderTasks);
+el('performance-node').addEventListener('change',renderPerformance);
 for(const id of ['refresh-tasks','refresh-performance']) el(id).addEventListener('click',()=>void refreshTasks());
 el('stop').addEventListener('click',async()=>{
   try{
@@ -653,4 +687,4 @@ el('cancel-job').addEventListener('click',async()=>{
 setInterval(()=>{void showActivity();},1500);
 setInterval(()=>{if(token&&visible('devices')) modelLibrary.poll();},1500);
 setInterval(()=>{if(token&&(!busy||visible('monitor')||visible('history')))void refreshDevices();},10000);
-setInterval(()=>{if(token&&(visible('tasks')||visible('performance')))void refreshTasks();},5000);
+setInterval(()=>{if(token&&(visible('tasks')||visible('performance')))void refreshTasks(true);},5000);

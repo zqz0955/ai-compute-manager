@@ -76,14 +76,22 @@ export function openPersonalStore(dir) {
   try {
     // 上次非正常退出的工作保留待核對，不重新投送。
     db.exec("UPDATE runs SET state='HOLD',error='PERSONAL_INTERRUPTED' WHERE state='RUNNING'");
-    const list=db.prepare('SELECT id,title,created FROM threads ORDER BY rowid DESC LIMIT 100');
+    // 游標是清單自身的公開 ID。新增資料不會推移舊頁，未知 ID 也不會回到首頁。
+    function historyList(table,columns,transform){
+      const select='SELECT '+columns+' FROM '+table;
+      const order=' ORDER BY rowid DESC LIMIT ?';
+      const recent=db.prepare(select+order);
+      const older=db.prepare(select+' WHERE rowid<(SELECT rowid FROM '+table+' WHERE id=?)'+order);
+      return (before=null,limit=100)=>{
+        const rows=before===null?recent.all(limit):older.all(before,limit);
+        return transform?rows.map(transform):rows;
+      };
+    }
     const thread=db.prepare('SELECT id,title,created FROM threads WHERE id=?');
     const turns=db.prepare('SELECT * FROM runs WHERE thread=? AND (? IS NULL OR rowid<(SELECT rowid FROM runs WHERE id=? AND thread=?)) ORDER BY rowid DESC LIMIT 21');
     const prior=db.prepare("SELECT prompt,output FROM runs WHERE thread=? AND state='SUCCEEDED' ORDER BY rowid DESC LIMIT 24");
-    const tasks=db.prepare('SELECT id,thread,device,model,created,state,metrics,error,parameters FROM runs ORDER BY rowid DESC LIMIT 100');
     const addThread=db.prepare('INSERT INTO threads VALUES (?,?,?)');
     const addComparison=db.prepare('INSERT INTO comparisons VALUES (?,?,?,?,?)');
-    const listComparisons=db.prepare('SELECT id,title,created,left_thread,right_thread FROM comparisons ORDER BY rowid DESC LIMIT 100');
     const addRun=db.prepare("INSERT INTO runs VALUES (?,?,?,?,?,'RUNNING',?,NULL,NULL,NULL,?)");
     const finish=db.prepare("UPDATE runs SET state=?,output=CASE WHEN thread IS NULL THEN NULL ELSE ? END,metrics=?,error=? WHERE id=? AND state='RUNNING'");
     const usage=db.prepare('SELECT * FROM key_usage');
@@ -109,7 +117,7 @@ export function openPersonalStore(dir) {
     return {
       keyUsage:()=>new Map(usage.all().map(row=>[row.id,row])),
       recordKeyUse,
-      threads:()=>list.all(),
+      threads:historyList('threads','id,title,created'),
       hasThread:id=>Boolean(thread.get(id)),
       thread:(id,before=null)=>{
         const head=thread.get(id);
@@ -127,8 +135,8 @@ export function openPersonalStore(dir) {
       prior:id=>prior.all(id).reverse().flatMap(({prompt,output})=>[
         {role:'user',content:prompt},{role:'assistant',content:output}
       ]),
-      tasks:()=>tasks.all().map(project),
-      comparisons:()=>listComparisons.all(),
+      tasks:historyList('runs','id,thread,device,model,created,state,metrics,error,parameters',project),
+      comparisons:historyList('comparisons','id,title,created,left_thread,right_thread'),
       createComparison:title=>{
         const row={id:randomUUID(),title,created:Date.now(),left_thread:randomUUID(),right_thread:randomUUID()};
         return transaction(()=>{

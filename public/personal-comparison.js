@@ -1,4 +1,5 @@
 import {renderMarkdown} from './personal-markdown.js';
+import {historyPager} from './personal-history.js';
 
 export function createComparison({el,node,get,post,request,readStream,combined,stateText,changed}){
   const section=el('compare-chat'),toggle=el('compare-toggle'),history=el('compare-history');
@@ -7,6 +8,9 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
   const endpoint='/acm/v2/comparisons';
   const threadPath=id=>'/acm/v2/threads/'+id;
   let running=false,rows=[],current=null,state={},devices=[],generation=0;
+  const pages=historyPager({container:el('compare-pages'),path:endpoint,get,
+    notice:message=>{el('compare-readiness').textContent=message;},
+    render:data=>{rows=data.comparisons;listChoices();}});
 
   function controls(){
     const [a,b]=lanes.map(lane=>lane.targets.get(lane.model.value));
@@ -18,6 +22,7 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
     el('compare-budget').max=String(a&&b?Math.min(a.maxOutput,b.maxOutput):1024);
     for(const field of [history,el('compare-prompt'),el('compare-budget'),...lanes.map(lane=>lane.model)]) field.disabled=running;
     toggle.disabled=running;
+    pages.lock(running);
   }
 
   function update(nextDevices,nextState){
@@ -90,20 +95,19 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
   }
 
   function listChoices(){
-    history.replaceChildren(new Option('新比較',''),...rows.map(row=>new Option(row.title,row.id)));
+    // 翻頁時保留目前的對話，送出不會在使用者未選取的情況下換組。
+    const pinned=current&&!rows.some(row=>row.id===current.id)?[new Option('目前 · '+current.title,current.id)]:[];
+    history.replaceChildren(new Option('新比較',''),...pinned,...rows.map(row=>new Option(row.title,row.id)));
     history.value=current?.id??'';
   }
 
   toggle.onclick=async()=>{
     show(section.hidden);
     if(section.hidden) return;
-    const epoch=generation;
-    try{
-      const data=await get(endpoint);
-      if(epoch===generation&&!section.hidden){rows=data.comparisons;listChoices();}
-    }catch(error){if(epoch===generation&&!section.hidden) el('compare-readiness').textContent=error.message;}
+    try{await pages.load();}
+    catch(error){if(!section.hidden) el('compare-readiness').textContent=error.message;}
   };
-  history.onchange=()=>void select(history.value);
+  history.onchange=()=>{void select(history.value);listChoices();};
   for(const lane of lanes){
     lane.model.onchange=controls;
     lane.stop.onclick=async()=>{
@@ -127,7 +131,8 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
     try{
       if(!current){
         const title=[...content.split('\n')[0]].slice(0,30).join('');
-        current=await post(endpoint,{title});rows.unshift(current);listChoices();
+        current=await post(endpoint,{title});listChoices();
+        void pages.latest().catch(error=>{el('compare-readiness').textContent=error.message;});
       }
       const ids=[current.left_thread,current.right_thread];
       const results=await Promise.all(lanes.map(async(lane,i)=>{
@@ -158,5 +163,5 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
   };
 
   return {get running(){return running;},update,show,
-    clear(){rows=[];void select('');listChoices();el('compare-prompt').value='';show(false);}};
+    clear(){pages.clear();rows=[];void select('');listChoices();el('compare-prompt').value='';show(false);}};
 }

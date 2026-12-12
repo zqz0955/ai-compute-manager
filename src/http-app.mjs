@@ -23,6 +23,7 @@ const personalFiles=[
   ['/management',['index.html','text/html']],
   ['/personal.css',['personal.css','text/css']],
   ['/personal.js',['personal.js','text/javascript']],
+  ['/personal-history.js',['personal-history.js','text/javascript']],
   ['/personal-comparison.js',['personal-comparison.js','text/javascript']],
   ['/personal-catalog.js',['personal-catalog.js','text/javascript']],
   ['/personal-library.js',['personal-library.js','text/javascript']],

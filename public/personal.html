@@ -24,6 +24,7 @@
     </nav>
     <section id="history-holder" aria-labelledby="history-title">
       <div class="heading-row"><h2 id="history-title">對話紀錄</h2><button id="new-thread" type="button">新增</button></div>
+      <div id="thread-pages" class="history-pages" role="group" aria-label="對話紀錄分頁" hidden></div>
       <div id="threads" class="thread-list"></div>
     </section>
     <button id="sign-out" type="button" class="sign-out" hidden>鎖定工作區</button>
@@ -104,7 +105,9 @@
         </form>
         <section id="compare-chat" hidden aria-labelledby="compare-title">
           <h2 id="compare-title">雙模型對話</h2>
-          <div class="view-filters"><label>比較紀錄<select id="compare-history"></select></label></div>
+          <div class="view-filters"><label>比較紀錄<select id="compare-history"></select></label>
+            <div id="compare-pages" class="history-pages" role="group" aria-label="比較紀錄分頁" hidden></div>
+          </div>
           <div class="device-grid">
             <article class="device-card compare-lane" data-lane="a"><h3>工作軌 A</h3>
               <label>設備與模型<select id="compare-model-a"></select></label>
@@ -174,13 +177,14 @@
           <h2 id="active-jobs-title">執行中</h2><div id="active-jobs"></div>
         </section>
         <h2 class="work-subhead">最近工作</h2>
-        <div class="view-filters"><label>設備<select id="tasks-node"></select></label>
+        <div id="task-pages" class="history-pages" role="group" aria-label="工作紀錄分頁" hidden></div>
+        <div class="view-filters"><label>本頁設備<select id="tasks-node"></select></label>
           <label>狀態<select id="tasks-state"><option value="">全部狀態</option><option value="RUNNING">執行中</option>
             <option value="SUCCEEDED">完成</option><option value="FAILED">失敗或取消</option><option value="HOLD">待核對</option></select></label>
         </div>
         <div class="table-wrap"><table><thead><tr><th scope="col">時間</th><th scope="col">設備與模型</th><th scope="col">狀態</th>
           <th scope="col">效能</th><th scope="col">對話</th></tr></thead><tbody id="task-rows"></tbody></table></div>
-        <p id="no-tasks" class="muted" hidden>沒有符合篩選的工作。</p>
+        <p id="no-tasks" class="muted" hidden>本頁沒有符合篩選的工作。</p>
         <details class="panel service-panel"><summary>既有管理工作封存</summary>
           <p id="management-archive-status" class="muted"></p>
           <div class="table-wrap" id="management-archive" hidden><table><thead><tr><th scope="col">時間</th>

@@ -8,6 +8,7 @@ import {modelLibraryLimits} from './model-library.mjs';
 
 const threadPath=/^\/acm\/v2\/threads\/([0-9a-f-]{36})(\/turns)?$/;
 const dualPath='/acm/v2/comparisons';
+const historyPaths=new Map([['/acm/v2/tasks','tasks'],[dualPath,'comparisons'],['/acm/v2/threads','threads']]);
 const catalogPath='/acm/v2/model-catalog/';
 const cancelPath=/^\/acm\/v2\/jobs\/([0-9a-f-]{36})\/cancel$/;
 const devicePattern=/^[a-z][a-z0-9-]{0,23}$/;
@@ -47,11 +48,13 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
   const owns=path=>path.startsWith('/acm/v2/')||path==='/v1/models'||path==='/v1/chat/completions'||Boolean(keys&&path==='/v1/acm-connection');
   const handle=async({req,res,path,search,token,local,requireScope,requireMethod,requireNoBody,json,recheck,readBody,setStream})=>{
     const match=threadPath.exec(path);
+    const list=historyPaths.get(path);
     let before=null;
     if(search){
       const query=new URLSearchParams(search);
       before=query.get('before');
-      if(!match||match[2]||query.size!==1||!before||!/^[0-9a-f-]{36}$/.test(before)) throw fail('BAD_REQUEST');
+      if(req.method!=='GET'||!(list||match&&!match[2])||query.size!==1||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(before)) throw fail('BAD_REQUEST');
     }
     function get(scope) {
       requireScope(token,scope);
@@ -193,20 +196,18 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       entry.controller.abort(fail('JOB_CANCELLED'));
       return json(202,{id:cancel[1],status:'CANCEL_REQUESTED'});
     }
-    if(path==='/acm/v2/tasks'){
-      get('personal:read');
-      return json(200,{tasks:store.tasks()});
-    }
-    if(path===dualPath){
-      if(req.method==='POST'){
-        requireScope(token,'personal:run');
+    if(list){
+      if(req.method==='POST'&&list!=='tasks'){
+        const dual=list==='comparisons';
+        if(dual) requireScope(token,'personal:run');
         const body=await post('personal:read');
-        if(!hasKeys(body,['title'])||!text(body.title,140)) throw fail('BAD_REQUEST');
-        if(limit!==2) throw fail('BUSY');
-        return json(201,store.createComparison(body.title.trim()));
+        if(!hasKeys(body,['title'])||!text(body.title,dual?140:160)) throw fail('BAD_REQUEST');
+        if(dual&&limit!==2) throw fail('BUSY');
+        return json(201,dual?store.createComparison(body.title.trim()):store.createThread(body.title.trim()));
       }
       get('personal:read');
-      return json(200,{comparisons:store.comparisons()});
+      const rows=store[list](before,101);
+      return json(200,{[list]:rows.slice(0,100),before:rows.length>100?rows[99].id:null});
     }
     if(path===catalogPath+'search'){
       const body=await post('personal:read');
@@ -277,15 +278,6 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
         ...(libraryFailed?{libraryIssue:libraryIssue??'VALIDATION_FAILED'}:{}),
         ...(target||unavailable?{sharedInstalled,privateInstalled}:{}),
         ...(target?{quotaRemainingBytes:target.quotaRemainingBytes}:{})});
-    }
-    if(path==='/acm/v2/threads'){
-      if(req.method==='POST'){
-        const body=await post('personal:read');
-        if(!hasKeys(body,['title'])||!text(body.title,160)) throw fail('BAD_REQUEST');
-        return json(201,store.createThread(body.title.trim()));
-      }
-      get('personal:read');
-      return json(200,{threads:store.threads()});
     }
     if(path==='/v1/models'){
       get('personal:run');
