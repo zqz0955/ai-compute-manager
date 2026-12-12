@@ -467,7 +467,7 @@ export function openSshBackend(sitePath){
       if(pool.reason) throw fail(pool.reason);
     }
     const release=reservations.reserve({device,model,processor});
-    let clean=false,firstTokenMs=null;
+    let clean=false,firstTokenMs=null,usage=null;
     const start=performance.now();
     const frames=generationFrames(model,{onChunk:fragment=>{
       firstTokenMs??=Math.round(performance.now()-start);
@@ -518,18 +518,23 @@ export function openSshBackend(sitePath){
         }else error.held=true;
         throw error;
       }
-      await confirmRelease(verify);
-      clean=true;
       const prompt=safeInt(terminal.prompt_eval_count),completion=safeInt(terminal.eval_count);
+      // 只有通過終幀驗證後才能記帳。後續清場若失敗，僅保留數值，不交付回答。
+      if(prompt!==null&&completion!==null&&Number.isSafeInteger(prompt+completion))
+        usage={prompt_tokens:prompt,completion_tokens:completion,total_tokens:prompt+completion};
+      try{await confirmRelease(verify);}
+      catch(error){throw Object.assign(error,{terminalUsage:usage});}
+      clean=true;
       const duration=safeInt(terminal.eval_duration);
       return {output:terminal.response,finishReason:terminal.done_reason==='length'?'length':'stop',
-        usage:prompt===null||completion===null?null:{prompt_tokens:prompt,completion_tokens:completion,total_tokens:prompt+completion},
+        usage,
         processor, gpuStats:gpu?terminal.acm_gpu:null,firstTokenMs,
         loadMs:safeInt(terminal.load_duration)===null?null:terminal.load_duration/1e6,
         wallMs:Math.round(performance.now()-start),tokensPerSecond:duration>0&&completion!==null?completion*1e9/duration:null};
     }finally{
-      release(clean);
-      if(!reservations.count) latest=null;
+      try{release(clean);}
+      catch(error){throw Object.assign(error,{held:true,terminalUsage:usage});}
+      finally{if(!reservations.count) latest=null;}
     }
   }
 

@@ -45,6 +45,15 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
   let stopping=false;
   const tickets=new Map();
   const installations=new Map();
+  // 從受理到事後清場都要計入占用，含尚在核對中的設備安裝或移除。
+  // 這裡供即時選擇和預檢使用，設備端仍會實際取得排他鎖。
+  function deviceWork(){
+    const jobs=Array.from(active.values(),entry=>entry.activity);
+    for(const [device,entry] of installations) if(entry.task) jobs.push({device,processor:'cpu'});
+    return jobs;
+  }
+  const full=jobs=>stopping||jobs.length>=limit||jobs.some(job=>job.processor==='gpu');
+  const onlineModels=node=>node.status==='ONLINE'?(node.models??[]).filter(row=>row.eligible):[];
   const targets=(devices,size)=>devices.filter(node=>node.privateModels).map(node=>{
     const {freeBytes,reserveBytes,quotaBytes,allocatedBytes,memoryFloorKiB:floor}=node.privateModels;
     const availableKiB=node.metrics?.availableKiB??null,requiredKiB=memoryFloorKiB(size,contexts[0],floor);
@@ -81,15 +90,13 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       requireScope(token,'personal:run');
       if(keys&&!keys.permissions(token).includes(permission)) throw fail('SCOPE_REQUIRED');
     }
-    function readiness(devices,held=backend.hold?.()){
+    function readiness(devices,held=backend.hold?.(),jobs=deviceWork()){
       // 連線成功不保證目前這把憑證能推論。只描述當下是否至少有一個選項，不預約容量。
-      const online=devices.filter(node=>node.status==='ONLINE');
-      const eligible=online.filter(node=>node.models?.some(row=>row.eligible));
+      const eligible=devices.filter(node=>onlineModels(node).length);
       const canRun=token.scopes.has('personal:run')&&(!keys||keys.permissions(token).includes('chat'));
-      const busy=stopping||active.size>=limit||[...active.values()].some(entry=>entry.activity.processor==='gpu');
       const reason=!canRun?'SCOPE_REQUIRED':held||(
-        busy?'BUSY':!online.length?'NO_LIVE_DEVICE':!eligible.length?'NO_ELIGIBLE_MODEL':
-          eligible.every(node=>active.has(node.id))?'BUSY':null);
+        full(jobs)?'BUSY':!devices.some(node=>node.status==='ONLINE')?'NO_LIVE_DEVICE':!eligible.length?'NO_ELIGIBLE_MODEL':
+          eligible.every(node=>jobs.some(job=>job.device===node.id))?'BUSY':null);
       return {inferenceReady:reason===null,inferenceReason:reason};
     }
     if(keys?.owns(path)){
@@ -141,14 +148,19 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
         const device=(await backend.devices()).find(node=>node.id===body.device&&node.status==='ONLINE'&&node.privateModels);
         if(!device) throw fail('MANAGED_MODELS_UNAVAILABLE');
         recheck();
-        if(installations.get(body.device)?.view.state==='INSTALLING') throw fail('BUSY');
+        const jobs=deviceWork();
+        if(full(jobs)||jobs.some(job=>job.device===body.device)) throw fail('BUSY');
+        const held=backend.hold?.();
+        if(held) throw fail(held);
         if(body.action==='delete'){
-          const result=await backend.changeModel(body.device,'delete',body.digest);
-          installations.delete(body.device);
-          return json(200,result);
+          const task=backend.changeModel(body.device,'delete',body.digest);
+          installations.set(body.device,{view:{digest:body.digest,state:'REMOVING'},task});
+          try{return json(200,await task);}
+          finally{installations.delete(body.device);}
         }
-        if(library.list().active) throw fail('BUSY');
-        const row=library.list().jobs.find(job=>job.digest===body.digest&&job.state==='READY');
+        const inventory=library.list();
+        if(inventory.active) throw fail('BUSY');
+        const row=inventory.jobs.find(job=>job.digest===body.digest&&job.state==='READY');
         if(!row) throw fail('MODEL_DOWNLOAD_CHANGED');
         const view={digest:body.digest,state:'INSTALLING'};
         const entry={view,task:library.install(body.digest,async (record,input,signal)=>{
@@ -157,7 +169,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
         }).then(result=>{view.state=result.state;},cause=>{
           const error=publicError(cause);
           Object.assign(view,{state:'FAILED',code:error.code,message:error.message});
-        })};
+        }).finally(()=>{entry.task=null;})};
         installations.set(body.device,entry);
         return json(202,view);
       }
@@ -177,9 +189,10 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       const devices=await (backend.resources?.()??backend.devices());
       recheck();
       const hold=backend.hold?.()??null;
+      const jobs=deviceWork();
       return json(200,{devices,siteConfigured:backend.siteConfigured??(backend!==emptyBackend),
-        browserStopAvailable:local&&!!requestStop,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
-        hold,...readiness(devices,hold),
+        browserStopAvailable:local&&!!requestStop,busy:full(jobs),concurrency:{active:jobs.length,limit},
+        hold,...readiness(devices,hold,jobs),
         controlled:{status:'HOLD',reason:'H3 / H4 / H5 / CLEANUP'},
         modelChanges:{status:'READ_ONLY',reason:'共用 Ollama 模型庫。新增與移除須於設備維護時核對。'}});
     }
@@ -201,7 +214,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       requireMethod(req,res,'POST');
       requireNoBody(req);
       if(!requestStop) throw fail('NOT_FOUND');
-      if(active.size||stopping) throw fail('BUSY');
+      if(deviceWork().length||stopping) throw fail('BUSY');
       stopping=true;
       res.setHeader('Connection','close');
       res.once('finish',requestStop);
@@ -288,7 +301,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
         device.sampledAt<=Date.now()&&Date.now()-device.sampledAt<=15000?device.sampledAt:null;
       const availableKiB=sampledAt===null?null:device.metrics?.availableKiB??null;
       const diskKiB=target?Math.floor(target.diskAvailableBytes/1024):
-        !unavailable&&sampledAt!==null&&!active.size?await backend.modelDisk?.(device.id)??null:null;
+        !unavailable&&sampledAt!==null&&!deviceWork().length?await backend.modelDisk?.(device.id)??null:null;
       const requiredRamKiB=target?.requiredKiB??(size===null?null:memoryFloorKiB(size,2048,0));
       const requiredDiskKiB=target?Math.ceil(target.diskRequiredBytes/1024):unavailable||size===null?null:2*Math.ceil(size/1024)+1024**2;
       const reasons=[];
@@ -310,7 +323,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       get('personal:run');
       permit('models');
       const devices=await backend.devices();
-      const data=devices.filter(node=>node.status==='ONLINE').flatMap(node=>node.models.filter(row=>row.eligible).map(row=>({
+      const data=devices.flatMap(node=>onlineModels(node).map(row=>({
         id:node.id+'/'+row.name,object:'model',created:0,owned_by:'acm-personal-ollama',
         acm_context:row.maxContext,acm_max_output:row.maxOutput,acm_gpu:row.gpu??null
       })));
@@ -352,7 +365,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       throw fail('REQUEST_ALREADY_ACCEPTED');
     }
     rejectDuplicate();
-    if(stopping||active.size>=limit) throw fail('BUSY');
+    if(full(deviceWork())) throw fail('BUSY');
     const submitted=thread?null:readApiMessages(body?.messages);
     if(!hasKeys(body,[...params,...(thread?['device','model','content']:['model','messages'])]) ||
       ('stream' in body&&typeof body.stream!=='boolean') ||
@@ -400,7 +413,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     const {device,row,context,maxTokens,processor,retainedTurns:contextTurns}=placePersonal({
       device:requestedDevice,model,processor:requestedProcessor,context:body.context,maxTokens:requestedTokens,
       inputTokens:contextCost(messages),priorTurnCosts,
-      devices,active:[...active.values()].map(entry=>entry.activity),limit,
+      devices,active:deviceWork(),limit,
       history:requestedDevice==='auto'||requestedProcessor==='auto'?store.tasks():[]
     });
     const parameters={context,maxTokens,temperature,topP,processor};
@@ -463,28 +476,30 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
           preview,resource=>{activity.resource=resource;});
       } catch(error){
         const fault=publicError(error);
-        store.finish(job.id,error?.held?'HOLD':'FAILED',null,null,fault.code,apiKey);
+        const known=error?.held&&error.terminalUsage?{usage:error.terminalUsage}:null;
+        store.finish(job.id,error?.held?'HOLD':'FAILED',null,known,fault.code,apiKey);
         throw fault;
       }finally{if(scheduled) clearImmediate(scheduled);}
-      const {output,usage,finishReason,...metrics}=result;
+      const {output,finishReason,...metrics}=result;
+      const {usage}=metrics;
       if(controller.signal.aborted){
-        store.finish(job.id,'FAILED',null,metrics,'JOB_CANCELLED',apiKey,usage);
+        store.finish(job.id,'FAILED',null,metrics,'JOB_CANCELLED',apiKey);
         throw fail('JOB_CANCELLED');
       }
       // 對話查詢與串流都有各自的大小上限。
       if(overLimit||typeof output!=='string'||Buffer.byteLength(JSON.stringify(output))>maximumStoredOutput){
-        store.finish(job.id,'FAILED',null,null,'RESPONSE_LIMIT',apiKey,usage);
+        store.finish(job.id,'FAILED',null,usage?{usage}:null,'RESPONSE_LIMIT',apiKey);
         throw fail('RESPONSE_LIMIT');
       }
       if(sse){
         pending+=highSurrogate;
         if(!sse.matches(output,pending)){
-          store.finish(job.id,'FAILED',null,metrics,'STREAM_MISMATCH',apiKey,usage);
+          store.finish(job.id,'FAILED',null,metrics,'STREAM_MISMATCH',apiKey);
           throw fail('STREAM_MISMATCH');
         }
         flush();
       }
-      store.finish(job.id,'SUCCEEDED',output,{usage,finishReason,...metrics},null,apiKey,usage);
+      store.finish(job.id,'SUCCEEDED',output,{finishReason,...metrics},null,apiKey);
       if(res.destroyed) return;
       recheck();
       const completed={...job,state:'SUCCEEDED',output,usage,finishReason,cleanup:{confirmed:true}};

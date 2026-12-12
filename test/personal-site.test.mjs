@@ -101,7 +101,7 @@ async function siteFixture(t){
         assert.ok(command.includes('flock -n 9'));assert.ok(command.includes('MemAvailable'));
         assert.ok(command.includes('acm-nx-h3'));peer.dispatches++;postflight=true;
         out='HTTP/1.1 200 OK\r\n\r\n'+JSON.stringify({model,done:false,message:{role:'assistant',content:'ok'}})+'\n';
-        if(peer.terminal) out+=JSON.stringify({model,done:true,done_reason:'stop'})+'\n';
+        if(peer.terminal) out+=JSON.stringify({model,done:true,done_reason:'stop',prompt_eval_count:3,eval_count:4})+'\n';
         code=peer.dispatchError??0;
       }else if(postflight){
         peer.checks++;
@@ -190,7 +190,11 @@ for(const [name,failures,checks] of [
   const {peer,job,open,reopen}=await siteFixture(t);
   const backend=open();
   Object.assign(peer,failures);
-  await assert.rejects(backend.generate(job,()=>{}),{held:true});
+  await assert.rejects(backend.generate(job,()=>{}),error=>{
+    assert.equal(error.held,true);
+    assert.deepEqual(error.terminalUsage,failures.dispatchError?undefined:{prompt_tokens:3,completion_tokens:4,total_tokens:7});
+    return true;
+  });
   assert.equal(peer.dispatches,1);assert.equal(peer.checks,checks);
   assert.equal(reopen().hold(),'PERSONAL_PENDING_HOLD');
 });

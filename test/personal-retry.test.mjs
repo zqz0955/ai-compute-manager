@@ -11,7 +11,7 @@ import {openPersonalStore} from '../src/personal-store.mjs';
 import {digest} from '../tools/files.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
 
-async function fixture(t){
+async function fixture(t,{library}={}){
   const dir=await createWorkspaceFixture('jcm-request-retry-',['personal.sqlite','personal.sqlite-journal']);
   const key=()=>randomBytes(32).toString('base64url');
   const credentials={owner:key(),first:key(),other:key()};
@@ -37,7 +37,7 @@ async function fixture(t){
     await stop();
     store=openPersonalStore(dir.root);
     const keys=createPersonalKeys({read:()=>registry,save:next=>{registry=next;}},store);
-    personal=createPersonalApi({backend,keys,store});
+    personal=createPersonalApi({backend,keys,store,library});
     server=createHttpApp({controller:{},mode:'read-only',personal,tokens:()=>registry.tokens,audit:entry=>audit.push(entry)});
     server.listen(0,'127.0.0.1');await once(server,'listening');
     base='http://127.0.0.1:'+server.address().port;
@@ -121,8 +121,77 @@ test('同時抵達 Auto 或串流已斷線，不會再次佔用另一設備；�
   await f.open();
   const receipt=await (await f.status()).json();
   assert.equal(receipt.state,'FAILED');assert.equal(receipt.error,'JOB_CANCELLED');
+  assert.deepEqual(receipt.usage,{prompt_tokens:3,completion_tokens:4,total_tokens:7});
+  assert.equal(receipt.usage.completion_tokens,f.usage().completionTokens);
   assert.equal(f.calls.length,1);assert.equal(f.usage().failed,1);
   assert.equal((await f.submit()).status,409);
+});
+
+test('引擎已完成但內容超限、串流不一致或事後核對失敗，收據與 Key 的可信用量相同',async t=>{
+  const f=await fixture(t);
+  const usage={prompt_tokens:3,completion_tokens:4,total_tokens:7};
+  for(const [index,reason] of ['RESPONSE_LIMIT','STREAM_MISMATCH','UPSTREAM_RESOURCE_UNKNOWN'].entries()){
+    const id=randomUUID();
+    f.backend.generate=async (_job,delta)=>{
+      if(index===2) throw Object.assign(Error('late'),{code:reason,status:503,held:true,terminalUsage:usage});
+      if(index===1) delta('preview');
+      return {output:index===0?'x'.repeat(50_000):'different',usage,finishReason:'stop'};
+    };
+    const response=await f.submit({...f.body,stream:index===1},'first',id);
+    const text=await response.text();
+    assert.ok(!text.includes('[DONE]'));
+    const receipt=await (await f.request('/v1/acm-request',null,'first',id)).json();
+    assert.equal(receipt.state,index===2?'HOLD':'FAILED');
+    assert.equal(receipt.error,reason);
+    assert.deepEqual(receipt.usage,usage);
+    assert.equal(receipt.finishReason,null);
+    assert.equal(f.usage().failed,index+1);
+    assert.equal(f.usage().completionTokens,4*(index+1));
+  }
+});
+
+test('安裝及移除期間先排除被占用設備，單槽拒絕且不記帳，雙槽 Auto 可使用另一台',async t=>{
+  const digest='e'.repeat(64);
+  const model={name:'private:sample',digest,state:'READY'};
+  const library={list:()=>({jobs:[model]}),install:(_digest,send)=>send(model,[],new AbortController().signal)};
+  const f=await fixture(t,{library});
+  const route='/acm/v2/model-library';
+  const devices=f.backend.devices;
+  f.backend.devices=async()=>(await devices()).map(row=>({...row,privateModels:{}}));
+  for(const [action,limit] of [['install',2],['delete',1]]){
+    f.backend.maxParallel=limit;
+    await f.open();
+    const started=Promise.withResolvers(),finish=Promise.withResolvers();
+    f.backend.changeModel=async()=>{started.resolve();return finish.promise;};
+    const change=f.request(route,{action,device:'one',digest,confirmed:true},'owner',null);
+    await Promise.race([started.promise,change.then(res=>assert.equal(res.status,202))]);
+    try{
+      const explicit={...f.body,model:'one/sample'};
+      const status=await (await f.request('/v1/acm-connection')).json();
+      assert.equal(status.inferenceReady,limit===2);
+      const before=f.usage().requests;
+      assert.equal((await f.request('/v1/acm-preflight',explicit)).status,429);
+      assert.equal((await f.submit(explicit)).status,429);
+      assert.equal((await f.status()).status,404);
+      assert.equal(f.usage().requests,before);
+      const plan=await f.request('/v1/acm-preflight',f.body);
+      if(limit===2){
+        assert.equal((await plan.json()).device,'two');
+        assert.equal((await f.submit(f.body,'first',randomUUID())).status,200);
+        assert.deepEqual(f.calls,['two']);
+      }else{
+        assert.equal(status.inferenceReason,'BUSY');
+        assert.equal(plan.status,429);
+        assert.equal((await f.submit()).status,429);
+        assert.equal(f.usage().requests,before);
+      }
+    }finally{
+      finish.resolve({state:action==='install'?'INSTALLED':'REMOVED',digest});
+      const ack=await change;
+      assert.equal(ack.status,action==='install'?202:200);
+    }
+    assert.equal((await f.request('/v1/acm-preflight',{...f.body,model:'one/sample'})).status,200);
+  }
 });
 
 test('查無收據與格式錯誤不派送、不計推論用量，同一識別在受理前可修正',async t=>{

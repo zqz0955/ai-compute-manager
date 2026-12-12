@@ -18,7 +18,7 @@ test('工作終態與 Key 用量一起提交，失敗可重試且不會重複計
   const store=openPersonalStore(fixture.root);
   t.after(async()=>{store.close();await fixture.clean();});
   const apiKey='client',job=store.begin({thread:null,device:'node',model:'sample',prompt:null,apiKey});
-  const finish=usage=>store.finish(job.id,'SUCCEEDED','answer',{},null,apiKey,usage);
+  const finish=usage=>store.finish(job.id,'SUCCEEDED','answer',{usage},null,apiKey);
   assert.throws(()=>finish({prompt_tokens:'invalid'}));
   assert.equal(store.tasks()[0].state,'RUNNING');
   assert.equal(store.keyUsage().get(apiKey).completed,0);

@@ -165,7 +165,8 @@ export function openPersonalStore(dir) {
           addRun.run(row.id,thread,device,model,row.createdAt,prompt,JSON.stringify(parameters??null)));
         return row;
       },
-      finish:(id,state,output,metrics,error,apiKey,usage)=>withKeyUse(apiKey,null,{ok:state==='SUCCEEDED',usage},()=>{
+      // 工作、收據和 Key 統計只用同一份引擎用量，失敗也不可丟棄已取得的數字。
+      finish:(id,state,output,metrics,error,apiKey)=>withKeyUse(apiKey,null,{ok:state==='SUCCEEDED',usage:metrics?.usage},()=>{
         if(finish.run(state,output,metrics===null?null:JSON.stringify(metrics),error,id).changes!==1)
           throw Error('PERSONAL_STORAGE_INVALID');
       }),
