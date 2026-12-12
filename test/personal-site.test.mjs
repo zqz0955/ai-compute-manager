@@ -7,8 +7,9 @@ import {syncBuiltinESMExports} from 'node:module';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
 import test from 'node:test';
-import {openSshBackend} from '../src/personal-ssh.mjs';
-import {createPrivateRoot} from '../tools/lock.mjs';
+import {changeReservedModel,openSshBackend} from '../src/personal-ssh.mjs';
+import {createPersonalReservations} from '../src/personal-reservations.mjs';
+import {createPrivateRoot,pinPath} from '../tools/lock.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
 import {digest} from '../tools/files.mjs';
 
@@ -117,7 +118,11 @@ async function siteFixture(t){
     else if(command.includes('HTTPConnection')) out=JSON.stringify(tags);
     else throw Error('UNEXPECTED_FIXTURE_COMMAND');
     const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stderr:new PassThrough(),stdout:new PassThrough()});
-    setImmediate(()=>{child.stdout.end(out);child.stderr.end(diagnostic);child.emit('close',code);});return child;
+    if(code==='wait'){
+      child.kill=()=>setImmediate(()=>child.emit('close',null));
+      peer.waiting=true;
+    }else setImmediate(()=>{child.stdout.end(out);child.stderr.end(diagnostic);child.emit('close',code);});
+    return child;
   });
   const connect=t.mock.method(net,'connect',()=>{
     const socket=Object.assign(new EventEmitter(),{setTimeout(){},destroy(){}});
@@ -185,11 +190,18 @@ test('已收到可信終態，事後唯讀核對遇到連線重設可恢復，�
 
 for(const [name,failures,checks] of [
   ['持續斷線',{after:[255,255,255,0]},3],['派送途中失聯',{dispatchError:255},0],
+  ['程序逾時',{after:['wait',0]},1],['主機錯誤夾帶連線診斷',{after:[255,0],diagnostic:'Host key verification failed.\nConnection reset by peer'},1],
+  ['已收到輸出卻回傳前置錯誤碼',{dispatchError:45},0],
+  ['CPU 不採認 GPU 特有的結束碼',{dispatchError:48},0],
   ['事後授權改變',{after:[51,0]},1],['主機身分核對失敗',{after:[255,0],diagnostic:'Host key verification failed.'},1]
 ]) test(name+'不重播、不放行、重開仍保留 HOLD',async t=>{
   const {peer,job,open,reopen}=await siteFixture(t);
   const backend=open();
   Object.assign(peer,failures);
+  if(failures.after?.[0]==='wait'){
+    const later=globalThis.setTimeout;
+    t.mock.method(globalThis,'setTimeout',(fn,ms,...args)=>later(fn,peer.waiting?1:ms,...args));
+  }
   await assert.rejects(backend.generate(job,()=>{}),error=>{
     assert.equal(error.held,true);
     assert.deepEqual(error.terminalUsage,failures.dispatchError?undefined:{prompt_tokens:3,completion_tokens:4,total_tokens:7});
@@ -197,4 +209,30 @@ for(const [name,failures,checks] of [
   });
   assert.equal(peer.dispatches,1);assert.equal(peer.checks,checks);
   assert.equal(reopen().hold(),'PERSONAL_PENDING_HOLD');
+});
+
+for(const action of ['install','delete']) test('私人模型 '+action+' 只在正確回條後重查，不以閒置代替提交證據',async t=>{
+  const model=digest('private model'),state=action==='install'?'INSTALLED':'REMOVED';
+  for(const [name,receipt] of [
+    ['success',{state,digest:model}],['missing',null],['wrong',{state,digest:digest('wrong')}],
+    ['state',{state:'ALREADY_INSTALLED',digest:model}],['lost',undefined],['malformed','partial']
+  ]){
+    const fixture=await createWorkspaceFixture('jcm-model-ack-', ['pending.json']);
+    t.after(()=>fixture.clean());
+    const options={root:pinPath(fixture.root,'directory'),path:join(fixture.root,'pending.json'),limit:1,nodes:['worker']};
+    const reservations=createPersonalReservations(options);
+    let sent=0,checks=0;
+    const run=()=>changeReservedModel(reservations,{device:'worker',action,digest:model},async()=>{
+      sent++;assert.equal(reservations.count,1);
+      if(receipt===undefined) throw Object.assign(Error('lost'),{transportInterrupted:true});
+      return typeof receipt==='string'?receipt:JSON.stringify(receipt);
+    },async()=>{
+      if(++checks===1) throw Object.assign(Error('reset'),{transportInterrupted:true});
+      assert.equal(reservations.count,1);
+    });
+    if(name==='success') assert.deepEqual(await run(),receipt);
+    else await assert.rejects(run(),{held:true});
+    assert.equal(sent,1);assert.equal(checks,name==='success'?2:0);
+    assert.equal(createPersonalReservations(options).hold(),name==='success'?null:'PERSONAL_PENDING_HOLD');
+  }
 });

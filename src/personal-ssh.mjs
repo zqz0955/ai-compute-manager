@@ -173,6 +173,47 @@ const portOccupied=port=>new Promise((resolve,reject)=>{
   socket.setTimeout(750,()=>{socket.destroy();reject(fail('FORMAL_STATE_NEEDS_CHECK'));});
 });
 
+// 只重做唯讀事後核對。操作本身、程序逾時及任何身分不明的結果都不重試。
+async function confirmRelease(check){
+  const retries=[250,750];
+  for(let attempt=0;;attempt++){
+    try{return await check(attempt?{timeout:5000}:undefined);}
+    catch(error){
+      if(!error.transportInterrupted||attempt>=retries.length) throw Object.assign(error,{held:true});
+      await delay(retries[attempt]);
+    }
+  }
+}
+
+export async function changeReservedModel(reservations,{device,action,digest},send,check){
+  if(!['install','delete'].includes(action)||!sha.test(digest)) throw fail('BAD_REQUEST');
+  const state=action==='install'?'INSTALLED':'REMOVED';
+  const release=reservations.reserve({device,model:digest,processor:'cpu'});
+  let clean=false;
+  try{
+    let output;
+    try{output=await send();}
+    catch(error){
+      // 只承認守門拒絕或執行器明確否決的結束碼。未知錯誤即使事後已閒置也不能放行。
+      if(error.workerRefused){
+        await confirmRelease(check);
+        clean=true;
+      }
+      throw error;
+    }
+    let reply;
+    try{reply=JSON.parse(output);}catch{throw fail('UPSTREAM_RESOURCE_UNKNOWN');}
+    if(!hasKeys(reply,['state','digest'])||reply.state!==state||reply.digest!==digest)
+      throw fail('UPSTREAM_RESOURCE_UNKNOWN');
+    await confirmRelease(check);
+    clean=true;
+    return reply;
+  }catch(error){
+    if(!clean) error.held=true;
+    throw error;
+  }finally{release(clean);}
+}
+
 export function openSshBackend(sitePath){
   const linux=process.platform==='linux';
   if(!linux&&process.platform!=='win32') throw fail('PERSONAL_SITE_UNAVAILABLE');
@@ -213,19 +254,6 @@ export function openSshBackend(sitePath){
     if(readJson(legacy.path).value.mode!=='read-only') throw fail('FORMAL_STATE_NEEDS_CHECK');
   }
 
-  // 保留原鎖，只重做唯讀的結束核對。不得把事後的身分或權限錯誤當成尚未派送。
-  async function confirmRelease(check){
-    const retries=[250,750];
-    for(let attempt=0;;attempt++){
-      try{return await check(attempt?{timeout:5000}:undefined);}
-      catch(error){
-        if(!error.transportInterrupted||attempt>=retries.length)
-          throw Object.assign(error,{held:true});
-        await delay(retries[attempt]);
-      }
-    }
-  }
-
   function checkTrust(){
     if(digest(readFileSync(sshExe))!==config.sshSha256||
       snapshotFile(config.knownHosts,1048576).sha256!==config.knownSha256) throw fail('SSH_TRUST_CHANGED');
@@ -251,10 +279,13 @@ export function openSshBackend(sitePath){
       const child=spawn(sshExe,args,{windowsHide:true,stdio:['pipe','pipe','pipe']});
       let size=0,fault;
       const output=[];
-      const timer=setTimeout(()=>{fault??=Object.assign(fail('UPSTREAM_TIMEOUT'),{transportInterrupted:true});child.kill();},timeout);
-      let diagnostic='';
+      const timer=setTimeout(()=>{fault??=fail('UPSTREAM_TIMEOUT');child.kill();},timeout);
+      let diagnostic='',clipped=false;
       child.stderr.setEncoding('utf8');
-      child.stderr.on('data',part=>{diagnostic=(diagnostic+part).slice(-4096);});
+      child.stderr.on('data',part=>{
+        clipped||=diagnostic.length+part.length>4096;
+        diagnostic=(diagnostic+part).slice(-4096);
+      });
       child.stdin.on('error',()=>{});
       child.on('error',()=>{fault=fail('SSH_OR_OLLAMA_UNAVAILABLE');});
       child.stdout.on('data',chunk=>{
@@ -273,11 +304,14 @@ export function openSshBackend(sitePath){
         if(code!==0){
           const error=fail(({44:'UPSTREAM_BUSY_OR_UNVERIFIED',45:'UPSTREAM_MODEL_CHANGED',46:'UPSTREAM_RESOURCE_UNKNOWN',47:'CAPACITY_UNAVAILABLE',48:'GPU_OFFLOAD_UNVERIFIED',49:'GPU_ASSET_HOLD',50:'SSH_TRUST_CHANGED',51:cutoverRequired,
             52:'MANAGED_MODELS_UNAVAILABLE',53:'DEVICE_MODEL_CONFLICT',54:'MODEL_CHAT_UNVERIFIED',7:'OLLAMA_OFFLINE'})[code]??'SSH_OR_OLLAMA_UNAVAILABLE');
-          if(code===255&&/Connection (?:reset by peer|timed out|refused)|Network is unreachable|No route to host|Broken pipe/i.test(diagnostic))
+          const prefix='ssh: connect to host '+node.ip+' port 22: ';
+          const message=(diagnostic.startsWith(prefix)?diagnostic.slice(prefix.length):diagnostic).trim();
+          if(!size&&!clipped&&code===255&&/^(?:(?:kex_exchange_identification: read|client_loop: send disconnect): )?(?:Connection (?:reset by peer|timed out|refused)|Network is unreachable|No route to host|Broken pipe)$/i.test(message))
             error.transportInterrupted=true;
-          if([44,45,47,50,51,52,53,54].includes(code)) error.beforeDispatch=true;
+          // 52 也可能是中途 I/O 失敗。收到輸出後更不能以拒絕碼推論沒有派送。
+          if(!size&&[44,45,47,50,51,53,54].includes(code)) error.workerRefused=true;
           if(code===48){
-            error.upstreamTerminated=true;
+            error.gpuTerminated=true;
             const receipt=diagnostic.split('\n').find(line=>line.startsWith('ACM_GPU_DIAG='));
             if(receipt) try{error.gpuDiagnostic=JSON.parse(receipt.slice(13));}catch{}
           }
@@ -383,22 +417,21 @@ export function openSshBackend(sitePath){
     if(action==='install'){
       if(!personalModelId.test(privatePrefix+record.name)) throw fail('DEVICE_MODEL_CONFLICT');
       if(current.models.some(row=>row.digest===digest&&row.name===privatePrefix+record.name)) return {state:'ALREADY_INSTALLED',digest};
+      if(current.models.some(row=>row.digest===digest||row.name===privatePrefix+record.name)||
+        current.unavailable.some(row=>row.digest===digest&&row.state!=='TRANSFER_INTERRUPTED'))
+        throw fail('DEVICE_MODEL_CONFLICT');
       if(current.freeBytes<record.size+current.reserveBytes||current.allocatedBytes+record.size>current.quotaBytes)
         throw fail('CAPACITY_UNAVAILABLE');
-    }
-    const release=reservations.reserve({device:id,model:digest,processor:'cpu'});
+    }else if(![...current.models,...current.unavailable].some(row=>row.digest===digest)) throw fail('DEVICE_MODEL_CONFLICT');
     const guard='exec 9<"$HOME" && flock -n 9 && ('+idle(node)+') || exit 44\n';
     const seconds=action==='install'?Math.max(90,Math.ceil(record.size/(16*1024**2))+75):16;
-    let clean=false;
+    const verify=machineGate(node)+residentGate(node)+guard;
     try{
-      const reply=await run(node,machineGate(node)+residentGate(node)+guard+
-        privateCommand(node,action,action==='install'?[digest,record.name,record.size]:[digest],seconds),
-      {input,timeout:(seconds+25)*1000});
-      return JSON.parse(reply);
-    }finally{
-      try{await confirmRelease(options=>run(node,machineGate(node)+residentGate(node)+guard,options));clean=true;}
-      finally{release(clean);latest=null;}
-    }
+      return await changeReservedModel(reservations,{device:id,action,digest},
+        ()=>run(node,verify+privateCommand(node,action,action==='install'?[digest,record.name,record.size]:[digest],seconds),
+          {input,timeout:(seconds+25)*1000}),
+        options=>run(node,verify,options));
+    }finally{latest=null;}
   }
 
   let latest,polling;
@@ -512,7 +545,7 @@ export function openSshBackend(sitePath){
           options:{num_gpu:gpu?99:0,num_ctx:context,num_predict:maxTokens,temperature,top_p:topP}}),timeout:gpu?155000:275000,parser});
         terminal=frames.result(gpu?context:undefined);
       }catch(error){
-        if(error.beforeDispatch||error.upstreamTerminated){
+        if(error.workerRefused||error.upstreamTerminated||gpu&&error.gpuTerminated){
           await confirmRelease(verify);
           clean=true;
         }else error.held=true;
