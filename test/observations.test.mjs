@@ -245,6 +245,27 @@ test('接收後以單調時間判斷過期，時鐘回校不使樣本復活',()=
   assert.equal(publicNode(store.nodes()[0],epoch).metrics.cpuPercent,null);
 });
 
+test('滿載歷史依查詢次序保留最新 20,000 筆，遲到樣本、重複寫入與重開不改變邊界',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-history-retention-',
+    ['','-wal','-shm','-journal'].map(suffix=>'telemetry.sqlite'+suffix));
+  let db=openTelemetry(fixture.root);
+  t.after(async()=>{db.close();await fixture.clean();});
+  const now=1700000000000;
+  const sample=(id,sampledAt)=>({id,source:'PINNED_SSH',status:'ONLINE',identityVerified:true,
+    metrics:{sampledAt,cpuPercent:1}});
+  const initial=Array.from({length:20000},(_,i)=>sample(i%2?'a':'z',now-10000+Math.floor(i/2)));
+  db.record(initial,now);
+  db.record([sample('newest',now),sample('old',now-12000),sample('newest',now)],now);
+  db.close();
+  db=openTelemetry(fixture.root);
+  const history=db.history({limit:20001,to:now});
+  assert.equal(history.length,20000);
+  assert.equal(history.at(-1).nodeId,'newest');
+  assert.equal(history[0].sampledAt,now-10000);
+  assert.equal(history[0].nodeId,'a');
+  assert.equal(db.history({nodeId:'old',to:now}).length,0);
+});
+
 test('歷史資料同時間衝突時不提交遙測序號',async t=>{
   const fixture=await createWorkspaceFixture('jcm-history-collision-',
     ['','-wal','-shm','-journal'].map(suffix=>'telemetry.sqlite'+suffix));

@@ -33,7 +33,11 @@ export function openTelemetry(dataDir){
     const put=db.prepare('INSERT OR IGNORE INTO telemetry_samples VALUES (?,?,?,?)');
     const all=db.prepare('SELECT * FROM telemetry_samples WHERE sampled>=? AND sampled<=? ORDER BY sampled DESC, node LIMIT ?');
     const forNode=db.prepare('SELECT * FROM telemetry_samples WHERE node=? AND sampled>=? AND sampled<=? ORDER BY sampled DESC LIMIT ?');
-    const prune=db.prepare('DELETE FROM telemetry_samples WHERE (node,sampled) NOT IN (SELECT node,sampled FROM telemetry_samples ORDER BY sampled DESC LIMIT 20000)');
+    // 在同一寫入交易內只刪超額資料，排序與跨設備查詢相反，讓同時採樣的保留邊界固定。
+    const prune=db.prepare(`DELETE FROM telemetry_samples WHERE rowid IN (
+      SELECT rowid FROM telemetry_samples ORDER BY sampled ASC,node DESC
+      LIMIT max(0,(SELECT count(*) FROM telemetry_samples)-20000)
+    )`);
     function store(node,observedAt){
       const view=publicNode(node,observedAt);
       if ((view.source!=='SIMULATION'&&!observedSources.includes(view.source))||view.freshness!=='FRESH') return false;
