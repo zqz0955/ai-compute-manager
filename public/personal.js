@@ -552,7 +552,7 @@ async function readStream(response,onDelta){
   }finally{await reader.cancel().catch(()=>{});}
 }
 
-const comparison=createComparison({el,node,get,post,request,readStream,combined,stateText,changed:()=>{
+const comparison=createComparison({el,node,get,post,request,readStream,combined,stateText,keepChatSelection,changed:()=>{
   controls();
   if(!comparison.running){void threadPages.load().catch(error=>notice(error.message));void refreshDevices();}
 }});

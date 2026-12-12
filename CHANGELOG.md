@@ -7,6 +7,7 @@
 - 單軌、雙軌與工作歷史可翻頁。私人模型下載可在確認後接續不完整的模型層。離開 API 管理時取消顯示先前操作的完整 Key。
 - 減少遙測保留上限附近的資料庫工作、閒置 SSH 連線與重複檔案檢查。只重試有條件的唯讀收尾核對，無法確認時保留 HOLD。
 - 修正設備忙碌與過期狀態、異常終態用量、模型操作回條、同長改寫與續傳完整性。
+- 雙軌對話保留每軌已選的設備與模型。暫時無法確認資格時停用送出，盤點恢復後可繼續原本的比較。
 
 ### English
 
@@ -14,6 +15,7 @@
 - Preflight personal Chat Completions, protect submissions with a caller-provided ID and retrieve job status after a disconnect. Retain known usage on unsuccessful jobs. Personal schema stays at 4.
 - Page through history and resume partial private model layers where supported. Verify the entire stored layer before making it available.
 - Reduce telemetry pruning and repeated path checks, combine idle sampling and inventory, and account for busy or stale devices. Only recognized interruptions of final read-only checks can trigger bounded rechecks. Unknown release evidence keeps the device on hold.
+- Preserve each lane’s device and model when inventory expires during a comparison. Sending stays disabled until both selections are eligible on different devices.
 - [使用與回滾 / Changes, limits and rollback](docs/V2.2-REVIEW.md)
 
 ## 2.1.0

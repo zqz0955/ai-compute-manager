@@ -1,7 +1,7 @@
 import {renderMarkdown} from './personal-markdown.js';
 import {historyPager} from './personal-history.js';
 
-export function createComparison({el,node,get,post,request,readStream,combined,stateText,changed}){
+export function createComparison({el,node,get,post,request,readStream,combined,stateText,keepChatSelection,changed}){
   const section=el('compare-chat'),toggle=el('compare-toggle'),history=el('compare-history');
   const lanes=['a','b'].map(side=>({model:el('compare-model-'+side),answer:el('compare-answer-'+side),
     status:el('compare-status-'+side),stop:el('compare-stop-'+side),job:null,cancelled:false,targets:new Map()}));
@@ -35,9 +35,11 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
         device.id+'/'+row.name,{device:device.id,model:row.name,label:device.label,maxOutput:row.maxOutput}
       ])));
       lane.model.replaceChildren(...[...lane.targets].map(([key,target])=>new Option(target.label+' / '+target.model,key)));
-      const defaultDevice=available.filter(device=>device.models.some(row=>row.eligible))[i]?.id;
-      const fallback=[...lane.targets].find(([,target])=>target.device===defaultDevice)?.[0];
-      lane.model.value=lane.targets.has(previous)?previous:fallback??lane.model.options[0]?.value??'';
+      // 盤點過期時只停用原選項，避免雙軌結束後換到另一台設備。只有尚未選過的軌道才選預設值。
+      const peer=lanes[1-i].model.value.split('/')[0];
+      const fallback=[...lane.targets].find(([,target])=>target.device!==peer)?.[0];
+      lane.model.value='';
+      keepChatSelection(lane.model,previous||fallback);
     }
     controls();
   }
@@ -80,7 +82,7 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
         renderTurns(lane,data);
         const last=data.turns.at(-1);
         const key=last?last.device+'/'+last.model:null;
-        if(lane.targets.has(key)) lane.model.value=key;
+        keepChatSelection(lane.model,key);
       }catch(error){if(epoch===generation) lane.status.textContent=error.message;}
     }));
     if(epoch===generation) controls();
@@ -163,5 +165,9 @@ export function createComparison({el,node,get,post,request,readStream,combined,s
   };
 
   return {get running(){return running;},update,show,
-    clear(){pages.clear();rows=[];void select('');listChoices();el('compare-prompt').value='';show(false);}};
+    clear(){
+      pages.clear();rows=[];void select('');listChoices();
+      for(const lane of lanes) lane.model.replaceChildren();
+      el('compare-prompt').value='';show(false);
+    }};
 }

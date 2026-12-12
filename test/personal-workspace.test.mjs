@@ -109,6 +109,22 @@ test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖�
   for(const [lane,id] of [['a','alpha'],['b','beta']]){
     await find('compare-answer-'+lane).getByText('fixture '+id,{exact:true}).waitFor();
   }
+  // 一軌完成得快時，較慢一軌的模型資格可能暫時過期。不可把已選工作改送到另一台。
+  const sendPair=find('compare-send'),laneB=find('compare-model-b');
+  await page.locator('#compare-send:enabled').waitFor();
+  const selected=await laneB.inputValue();
+  assert.equal(selected,'beta/sample:1');
+  backend.devices=async()=>devices().map(row=>row.id==='beta'?{...row,modelDataStale:true,
+    ollama:'UNKNOWN',models:row.models.map(m=>({...m,eligible:false}))}:row);
+  await visit('monitor');await find('refresh-monitor').click();
+  await page.waitForFunction(()=>!document.querySelector('#compare-model-b option[value="beta/sample:1"]:enabled'));
+  assert.equal(await laneB.inputValue(),selected);
+  assert.equal(await laneB.evaluate(select=>select.selectedOptions[0]?.disabled),true);
+  assert.equal(await sendPair.isDisabled(),true);
+  backend.devices=available;
+  await visit('chat');
+  await page.locator('#compare-send:enabled').waitFor();
+  assert.equal(await laneB.inputValue(),selected);
   await find('compare-toggle').click();
   await find('new-thread').click();await find('prompt').fill('single');await find('send').click();
   await find('messages').getByText('fixture alpha',{exact:true}).waitFor();
@@ -159,6 +175,6 @@ test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖�
   await find('key-edit-cancel').click();
   await find('sign-out').click();await find('login').waitFor();
   assert.equal(await find('key-secret').inputValue(),'');
-  assert.equal(await page.locator('#threads button, #task-rows tr').count(),0);
+  assert.equal(await page.locator('#threads button, #task-rows tr, #compare-model-a option, #compare-model-b option').count(),0);
   assert.deepEqual(errors,[]);
 });
