@@ -57,11 +57,17 @@ async function visit(source,slot,verify){
 async function seed(api){
   const title='isolated-'+threads.length;
   threads.push(await api(threadPath,{body:{title},status:201}));
-  pairs.push(await api(pairPath,{body:{title},status:201}));
+  await api(pairPath,{body:{title},status:429});
   const row=await api(keyPath,{body:{name:title,ttlHours:1,permissions:['models']},status:201});
   keys.push(row);
   await api('/v1/models',{key:row.secret});
   await api('/v1/acm-connection',{key:row.secret});
+}
+async function seedPairHistory(source,slot){
+  // 未接入兩台設備時 HTTP 必須拒絕新雙軌。僅在離線測試資料庫加入待還原的歷史記錄。
+  const {openPersonalStore}=await moduleAt(source,'src/personal-store.mjs');
+  const store=openPersonalStore(join(slot,'data'));
+  try{pairs.push(store.createComparison('fixture-'+pairs.length));}finally{store.close();}
 }
 async function check(api,n){
   for(const {id,title} of threads.slice(0,n)) assert.equal((await api(threadPath+'/'+id)).title,title);
@@ -75,6 +81,7 @@ try{
   const config=join(old,'config.json');
   writeFileSync(config,JSON.stringify({...JSON.parse(readFileSync(config)),port:0}));
   await visit(stable,old,seed);
+  await seedPairHistory(stable,old);
   assert.equal(cli(candidate,'upgrade',old,before,trial).status,'UPGRADE_STAGED_OFFLINE');
   assert.equal(cli(candidate,'rollback-check',old,before).status,'IDENTICAL_SNAPSHOT');
   checkStaged(candidate,trial);
@@ -84,6 +91,7 @@ try{
     await api(keyPath+'/'+keys[1].id+'/revoke',{method:'POST'});
     await api('/v1/models',{key:keys[1].secret,status:401});
   });
+  await seedPairHistory(candidate,trial);
   // 僅在已停機的合成資料中模擬中斷。歷史工作標示 HOLD 不代表設備已清場。
   const {openPersonalStore}=await moduleAt(candidate,'src/personal-store.mjs');
   const store=openPersonalStore(join(trial,'data'));
