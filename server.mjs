@@ -144,7 +144,9 @@ export async function startService(configPath,{requiredConfigSha256,sitePath,req
       }catch{close().catch(()=>console.error('ACM_STOP_HOLD 安裝資料仍需核對'));}
     },5000);
     timer.unref();
-    return {server,close,info:{host:listeningHost,port:server.address().port,mode,pid:process.pid}};
+    const boundPort=server.address().port;
+    return {server,close,info:{host:listeningHost,port:boundPort,mode,pid:process.pid,
+      ...(personal?{workspace:'http://'+listeningHost+':'+boundPort+'/personal'}:{})}};
   } catch(cause){
     await close();
     throw cause;

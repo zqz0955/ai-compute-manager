@@ -74,6 +74,20 @@ test('回滾保留兩代退休身分，停用備份內所有憑證並保留最�
   assert.equal(command('rollback-check',path,after).status,'IDENTICAL_SNAPSHOT');
 });
 
+test('新站點先驗證獨立埠，保留舊服務埠且不留下半套安裝',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-acm-port-',stateFiles.map(name=>join('install',name)));
+  t.after(()=>fixture.clean());
+  const dir=join(fixture.root,'install');
+  for(const flags of [['--port=0','--port=13333'],['--port=08380'],['--port='],['--port=-1']])
+    denied('USAGE','setup',dir,'--personal',...flags);
+  for(const port of [22,8765,8792,8875,8897,65536])
+    denied('INVALID_INSTALLATION_PORT','setup',dir,'--personal','--port='+port);
+  assert.equal(existsSync(dir),false);
+  assert.equal(command('setup',dir,'--personal','--port=13333').mode,'read-only');
+  await recordDirectories(fixture,dir,join(dir,'data'));
+  assert.equal(JSON.parse(readFileSync(join(dir,'config.json'))).port,13333);
+});
+
 test('Windows 本機監控安裝旗標寫入明確設定，其他平台拒絕配置', async t => {
   const fixture = await createWorkspaceFixture('jcm-acm-monitor-', stateFiles.map(name => join('install', name)));
   t.after(() => fixture.clean());

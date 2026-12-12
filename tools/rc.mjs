@@ -63,19 +63,24 @@ function writeInstall(root, config, tokens) {
 
 function setup(path, flags) {
   const options = new Set(flags);
-  if (options.size !== flags.length || flags.some(flag => !['--simulation', '--monitor-local', '--personal'].includes(flag))) {
+  const ports=flags.filter(flag=>/^--port=(?:0|[1-9][0-9]*)$/.test(flag));
+  if (options.size !== flags.length || ports.length>1 ||
+      flags.some(flag => !['--simulation', '--monitor-local', '--personal',...ports].includes(flag))) {
     throw new Error('USAGE');
   }
   const monitor = options.has('--monitor-local');
   const personal = options.has('--personal');
+  const port=ports.length?Number(ports[0].slice(7)):personal?8793:8787;
+  if(port!==0&&(port<1024||port>65535||[8765,8792,8875,8897].includes(port))) throw Error('INVALID_INSTALLATION_PORT');
   if (personal && options.has('--simulation')) throw Error('USAGE');
   if (monitor && process.platform !== 'win32') throw new Error('WINDOWS_MONITOR_PLATFORM_UNSUPPORTED');
   const config = {
-    version: 1, mode: options.has('--simulation') ? 'simulation' : 'read-only', port: personal ? 8793 : 8787,
+    version: 1, mode: options.has('--simulation') ? 'simulation' : 'read-only', port,
     ...(personal ? {personal:true} : {}),
     dataDir: './data', tokenFile: './tokens.json', nodes: [], maxConcurrent: 2,
     ...(monitor ? { monitoring: { windowsLocal: true } } : {}),
   };
+  validateConfig(config);
   return writeInstall(initStorage(path, ['data']), config, { version: 1, tokens: [] });
 }
 
@@ -414,7 +419,7 @@ function agentPlan() {
 }
 
 const usage = [
-  'setup <new-dir> [--simulation|--personal] [--monitor-local]', 'doctor <dir>',
+  'setup <new-dir> [--simulation|--personal] [--monitor-local] [--port=0|--port=<number>]', 'doctor <dir>',
   'token issue <dir> <id> <scope[,scope...]> [ttl-hours]',
   'token rotate <dir> <id> [ttl-hours]', 'token revoke <dir> <id>',
   'backup <dir> <new-backup-dir>', 'restore <backup-dir> <new-dir> [--linux-personal | --retire-from <latest-backup-dir>]',

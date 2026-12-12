@@ -131,16 +131,17 @@ test('線上登錄在實際安裝持久化，程序重啟保留 Key，外部同�
   const cmd=(...args)=>JSON.parse(execFileSync(process.execPath,['tools/rc.mjs',...args],{
     encoding:'utf8',windowsHide:true,timeout:30_000
   }));
-  cmd('setup',install,'--personal');
+  cmd('setup',install,'--personal','--port=0');
   await fixture.recordDirectory(install);
   await fixture.recordDirectory(join(install,'data'));
   const config=join(install,'config.json'),registry=join(install,'tokens.json');
-  const options=JSON.parse(readFileSync(config,'utf8'));
-  writeFileSync(config,JSON.stringify({...options,port:0}));
+  assert.equal(JSON.parse(readFileSync(config,'utf8')).port,0);
   const operator=cmd('token','issue',install,'operator','personal:read,personal:run,personal:stop').token;
   const audit=[];
   const start=()=>startService(config,{audit:row=>audit.push(row)});
   service=await start();
+  assert.equal(service.info.workspace,'http://127.0.0.1:'+service.info.port+'/personal');
+  assert.equal((await fetch(service.info.workspace)).status,200);
   const call=(path,key=operator,method='GET',body)=>fetch('http://127.0.0.1:'+service.info.port+path,{
     method,headers:{authorization:'Bearer '+key,...(body?{'content-type':'application/json'}:{})},
     ...(body?{body:JSON.stringify(body)}:{})
