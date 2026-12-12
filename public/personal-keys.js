@@ -18,6 +18,13 @@ export function createApiCenter({get,post,request,notice,stateText}){
   const budget=el('api-budget-form'),result=el('api-budget-result'),estimate=el('api-budget-submit');
   let selected=null,generation=0,estimateVersion=0,view=0;
   el('base-url').textContent=url;
+  // 工作區會核對 Host 和 Origin。私人 HTTPS 代理的埠無法用來推斷上游監聽埠。
+  const local=location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.port;
+  const socket='127.0.0.1:'+(local||'PORT');
+  if(local) el('ssh-port-hint').textContent='已代入目前控制器的連線埠。若採動態埠，每次重啟後請重新核對。';
+  el('ssh-forward').textContent='ssh -N -T -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes '+
+    '-o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L '+socket+':'+socket+' acm-controller';
+  el('ssh-base-url').textContent='http://'+socket+'/v1';
 
   function examples(){
     const model=models.value||'<MODEL_ID>';

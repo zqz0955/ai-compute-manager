@@ -86,6 +86,8 @@ ssh -N -T -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:8793:127.0.0.1:8793 acm-controller
 ~~~
 
+ACM 會核對 Host 與 Origin。自訂埠時，請將 SSH 轉送兩端、瀏覽器網址及 API Base URL 的 8793 全部換成控制器實際監聽埠。動態埠每次啟動後可能改變。私人 HTTPS 的外部埠由代理設定，請另行核對控制器的本機埠。
+
 **Windows 擔任控制器。** 下列 Unix socket 流程供仍將控制器與資料安裝在 Windows 的站點使用。
 
 先從 **API 管理** 建立一把名稱對應該客戶端的專用 Key。在 Windows 的維護入口選「開啟私人 SSH 轉送」，輸入已登錄的 Jetson 識別。控制台會顯示 ACM_PRIVATE_SOCKET。轉送使用既有 SSH 身分，在該 Jetson 帳號的私有目錄建立 Unix socket，最長兩小時，可用 Ctrl+C 結束。Windows 仍使用 loopback，Jetson 使用 Unix socket。

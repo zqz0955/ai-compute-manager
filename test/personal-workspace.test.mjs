@@ -119,6 +119,13 @@ test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖�
   await find('messages').getByText('fixture alpha',{exact:true}).waitFor();
   assert.deepEqual(calls.slice(0,2).sort(),['alpha','beta']);assert.equal(calls.length,3);
   await visit('api');
+  const localSocket='127.0.0.1:'+server.address().port;
+  const forwarding=page.locator('[aria-labelledby="api-remote-title"]');
+  const ssh=await forwarding.locator('pre').first().textContent();
+  assert.ok(ssh.includes('StrictHostKeyChecking=yes'));
+  assert.ok(ssh.endsWith('-L '+localSocket+':'+localSocket+' acm-controller'));
+  assert.ok((await forwarding.textContent()).includes(origin+'/v1'));
+  assert.ok(!(await forwarding.textContent()).includes('分別調整'));
   const python=await find('api-python').textContent(),curl=await find('api-curl').textContent();
   assert.ok(python.includes('trust_env=False')&&python.includes('follow_redirects=False'));
   assert.equal(curl.match(/curl --disable --noproxy '\*'/g)?.length,2);

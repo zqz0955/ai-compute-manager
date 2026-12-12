@@ -245,9 +245,10 @@
         </section>
         <section class="panel service-panel" aria-labelledby="api-remote-title">
           <h2 id="api-remote-title">從另一台電腦使用</h2>
-          <p>Linux 常駐控制器可經私人網路直連。先在客戶端核對 SSH 主機金鑰，再將範例中的 acm-controller 換成受信任的主機別名。</p>
-          <pre><code>ssh -N -T -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8793:127.0.0.1:8793 acm-controller</code></pre>
-          <p>保持 SSH 視窗開啟。在客戶端使用 <code>http://127.0.0.1:8793/v1</code> 和專用 API Key。若控制器或本機使用自訂埠，分別調整右側及左側埠號。</p>
+          <p>先確認客戶端能經私人網路連上 Linux 控制器，核對 SSH 主機金鑰，再把 acm-controller 換成受信任的主機別名。</p>
+          <p id="ssh-port-hint">私人 HTTPS 網址無法辨識控制器的本機埠。請向維護者核對後，用相同埠號替換下方所有 PORT。</p>
+          <pre><code id="ssh-forward"></code></pre>
+          <p>保持 SSH 視窗開啟。在客戶端使用 <code id="ssh-base-url"></code> 和專用 API Key。兩端轉送與網址的埠號須和控制器一致。若本機埠已被占用，請先核對占用程序或換用其他客戶端。</p>
           <details><summary>舊版 Windows 控制器的 Unix socket 轉送</summary>
             <p>僅適用於已有此功能的站點。從桌面開啟「私人 SSH 轉送」，將 SOCKET 換成取得的路徑，並代入已驗證的受信主機。</p>
             <pre><code>ssh -N -T -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8793:SOCKET user@jetson</code></pre>
