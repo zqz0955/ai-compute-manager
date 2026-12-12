@@ -20,7 +20,7 @@ async function file(name,value){
   if(!windows) fs.chmodSync(path,0o600);
   return path;
 }
-const ssh=windows?'C:/Windows/System32/OpenSSH/ssh.exe':'/usr/bin/ssh';
+const ssh=windows?join(process.env.SystemRoot,'System32','OpenSSH','ssh.exe'):'/usr/bin/ssh';
 const key=await file('key','fixture'),knownHosts=await file('hosts','fixture');
 const site=await file('site.json',JSON.stringify({version:2,key,knownHosts,knownSha256:digest('fixture'),
   sshSha256:digest(readFileSync(ssh)),nodes:[{id:'test',name:'test',ip:[192,168,0,1].join('.'),user:'fixture',
@@ -29,9 +29,9 @@ const originalSpawn=childProcess.spawn,originalNow=Date.now,originalRead=fs.read
 let clock=originalNow(),launches=0,sshBinaryReads=0;
 try{
   Date.now=()=>clock;
-  fs.readFileSync=(path,...args)=>{if(path===ssh) sshBinaryReads++;return originalRead(path,...args);};
+  fs.readFileSync=(path,...args)=>{if(typeof path==='string'&&resolve(path)===ssh) sshBinaryReads++;return originalRead(path,...args);};
   childProcess.spawn=(exe,args)=>{
-    assert.equal(exe,ssh);assert.ok(args.includes('StrictHostKeyChecking=yes'));
+    assert.equal(resolve(exe),ssh);assert.ok(args.includes('StrictHostKeyChecking=yes'));
     const cmd=args.at(-1),sample={availableKiB:9000000},inventory={models:[]};
     let data;
     if(cmd.includes('/proc/stat')&&cmd.includes(' inventory')) data=[{tags:inventory,ps:inventory},sample];

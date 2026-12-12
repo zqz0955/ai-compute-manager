@@ -432,6 +432,7 @@ const usage = [
   'lock-status <dir>', 'recover-lock <dir> <expected-lock-sha256> <new-backup-dir>',
   'uninstall <dir> [--apply]', 'node list <dir>', 'node enroll <dir> <descriptor.json>',
   'asset import <dir> <file> <sha256>', 'agent-plan',
+  'monitor-site <private-descriptor.json> <new-site-dir>',
 ];
 
 function main(args) {
@@ -439,6 +440,11 @@ function main(args) {
   if (command === '--help' && args.length === 1) return { usage, paths: 'Absolute local paths only' };
   if (command === 'agent-plan' && args.length === 1) return agentPlan();
   if (command === 'setup' && args.length >= 2 && args.length <= 5) return setup(path, args.slice(2));
+  if (command === 'monitor-site' && args.length===3) {
+    const target=localTarget(option);
+    if(exists(target)) throw Error('DESTINATION_EXISTS');
+    return import('./monitor-site.mjs').then(({createMonitorSite})=>createMonitorSite(path,target));
+  }
   if (command === 'restore' && (args.length===3||args.length===4&&extra[0]==='--linux-personal'))
     return restore(path,option,{linuxPersonal:args.length===4});
   if(command==='restore'&&args.length===5&&extra[0]==='--retire-from')

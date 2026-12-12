@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import net from 'node:net';
 import {EventEmitter} from 'node:events';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {syncBuiltinESMExports} from 'node:module';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
@@ -11,6 +11,60 @@ import {openSshBackend} from '../src/personal-ssh.mjs';
 import {createPrivateRoot} from '../tools/lock.mjs';
 import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
 import {digest} from '../tools/files.mjs';
+
+test('唯讀站點離線建置核對主機公開指紋，拒絕覆寫與額外派送參數',async t=>{
+  const fixture=await createWorkspaceFixture('jcm-monitor-site-',[
+    join('private','input.json'),join('private','key'),join('output','site.json'),join('output','known_hosts')
+  ]);
+  t.after(()=>fixture.clean());
+  const dir=createPrivateRoot(join(fixture.root,'private'));await fixture.recordDirectory(dir);
+  const input=join(dir,'input.json'),key=join(dir,'key'),output=join(fixture.root,'output');
+  const site=join(output,'site.json'),known=join(output,'known_hosts');
+  const command=(file,...args)=>childProcess.spawnSync(process.execPath,['tools/'+file+'.mjs',...args],{
+    windowsHide:true,encoding:'utf8',timeout:40_000
+  });
+  const build=node=>{
+    writeFileSync(input,JSON.stringify({key,nodes:[node]}),{mode:0o600});
+    return command('rc','monitor-site',input,output);
+  };
+  writeFileSync(key,'not a credential',{mode:0o600});
+  const bytes=Buffer.concat([Buffer.from([0,0,0,11]),Buffer.from('ssh-ed25519'),Buffer.from([0,0,0,32]),Buffer.alloc(32,7)]);
+  const hostKey='ssh-ed25519 '+bytes.toString('base64');
+  const keygen=process.platform==='win32'?join(process.env.SystemRoot,'System32','OpenSSH','ssh-keygen.exe'):'/usr/bin/ssh-keygen';
+  const fingerprint=childProcess.execFileSync(keygen,['-E','sha256','-lf','-'],{
+    input:hostKey+'\n',encoding:'utf8',windowsHide:true,timeout:3000
+  }).split(/\s+/)[1];
+  const node={id:'office',ip:[172,16,1,2].join('.'),user:'observer',hostKey,fingerprint,memoryGiB:8};
+  const wrong=build({...node,fingerprint:'SHA256:wrong'});
+  assert.equal(JSON.parse(wrong.stderr).code,'HOST_FINGERPRINT_MISMATCH');
+  for(const bad of [{user:'root'},{gpu:true},{ip:'127.0.0.1'},{ip:node.ip+' injected'},{hostKey:hostKey+'\nother'},
+    {models:{sample:digest('model')}},{id:'auto'},{memoryGiB:0}]){
+    assert.notEqual(build({...node,...bad}).status,0);
+    assert.equal(existsSync(output),false);
+  }
+  const created=build(node);
+  if(existsSync(output)) await fixture.recordDirectory(output);
+  assert.equal(created.status,0,created.stderr);
+  assert.equal(JSON.parse(created.stdout).status,'MONITOR_SITE_CREATED');
+  assert.equal(created.stdout.includes(node.ip)||created.stdout.includes(node.hostKey)||created.stdout.includes(key),false);
+  assert.equal(readFileSync(known,'utf8'),node.ip+' '+hostKey+'\n');
+  const config=JSON.parse(readFileSync(site,'utf8'));
+  assert.equal(config.version,2);
+  assert.deepEqual(config.nodes[0].models,{});
+  assert.equal(config.nodes[0].memoryKiB,8*1024*1024);
+  assert.equal(config.nodes[0].ollamaHost,'127.0.0.1');
+  assert.equal(config.pending,undefined);
+  const offline=command('controller-linux','validate-site',site);
+  assert.equal(offline.status,0,offline.stderr);
+  assert.equal(JSON.parse(offline.stdout).status,'SITE_VALID_OFFLINE');
+  assert.notEqual(build(node).status,0);
+  assert.deepEqual(JSON.parse(readFileSync(site,'utf8')),config);
+  const reader=openSshBackend(site);
+  await assert.rejects(reader.generate({device:node.id}),{code:reader.hold()});
+  writeFileSync(known,'modified');
+  const changed=command('controller-linux','validate-site',site);
+  assert.equal(JSON.parse(changed.stderr).code,'SSH_TRUST_CHANGED');
+});
 
 async function siteFixture(t){
   const windows=process.platform==='win32',authority=windows?'windows':'linux';

@@ -17,7 +17,7 @@ import {contexts,maximumOutput,memoryFloorKiB,modelAvailability,gpuAvailability,
 
 const sha=/^[0-9a-f]{64}$/;
 const stateFiles=['workbench-v04.sqlite','workbench-v04.sqlite-wal','nodes-v0.2.json'];
-const sshExe=process.platform==='win32'?'C:/Windows/System32/OpenSSH/ssh.exe':'/usr/bin/ssh';
+export const sshExe=process.platform==='win32'?join(process.env.SystemRoot||'C:/Windows','System32','OpenSSH','ssh.exe'):'/usr/bin/ssh';
 const curl="curl -q --noproxy '*' --silent --show-error --fail ";
 const maximum=2*1024*1024;
 export const nxGpuModel='qwen3.5:2b-q4_K_M';
@@ -42,7 +42,8 @@ function privateAddress(ip){
   return isIPv4(ip)&&/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip);
 }
 
-function profile(value,linux){
+export function siteProfile(value){
+  const linux=process.platform==='linux';
   const resident=linux&&value?.version===3;
   const fenced=resident||!linux&&value?.version===4;
   const legacy=!linux&&value?.version===1;
@@ -177,7 +178,7 @@ export function openSshBackend(sitePath){
   if(!linux&&process.platform!=='win32') throw fail('PERSONAL_SITE_UNAVAILABLE');
   const site=readJson(sitePath);
   assertPrivateInstallation(dirname(site.pin.path),[site.pin.path]);
-  const config=profile(site.value,linux);
+  const config=siteProfile(site.value);
   const observeOnly=config.version===2;
   const cutoverRequired=linux?'LINUX_PERSONAL_CUTOVER_REQUIRED':'DISPATCH_AUTHORITY_REQUIRED';
   const keys=new Map([...config.nodes.values()].map(node=>{
@@ -231,7 +232,7 @@ export function openSshBackend(sitePath){
       readJson(site.pin.path).sha256!==site.sha256) throw fail('SSH_TRUST_CHANGED');
     assertPinned(site.pin);
   }
-  if(!config.legacy) checkTrust();
+  checkTrust();
 
   function sshArgs(node,forward=[]){
     checkTrust();
