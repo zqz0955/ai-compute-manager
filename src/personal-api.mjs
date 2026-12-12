@@ -84,11 +84,10 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(keys?.owns(path)){
       return keys.handle({req,res,path,token,get,post,requireScope,requireMethod,requireNoBody,json});
     }
-    const requestKey=req.headers['idempotency-key'];
     if(path===receiptPath){
       get('personal:run');
       permit('chat');
-      const receipt=store.receipt(requestJobId(token.id,requestKey));
+      const receipt=store.receipt(requestJobId(token.id,req.headers?.['idempotency-key']));
       if(!receipt) throw fail('NOT_FOUND');
       return json(200,receipt);
     }
@@ -332,6 +331,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(thread) requireScope(token,'personal:read');
     else permit('chat');
     const body=await post('personal:run');
+    const requestKey=req.headers?.['idempotency-key'];
     const id=!thread&&!preflight&&requestKey!==undefined?requestJobId(token.id,requestKey):undefined;
     function rejectDuplicate(){
       if(!id||!store.receipt(id)) return;
