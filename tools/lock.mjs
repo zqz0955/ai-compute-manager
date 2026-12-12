@@ -40,11 +40,14 @@ export function pinPath(input, kind) {
   return { path, kind, chain, id: chain.at(-1).id };
 }
 
+export function samePin(pin,current) {
+  return pin.kind===current.kind&&pin.path===current.path&&pin.chain.length===current.chain.length&&
+    pin.chain.every((entry,index)=>sameIdentity(entry.id,current.chain[index].id));
+}
+
 export function assertPinned(pin) {
   const current = pinPath(pin.path, pin.kind);
-  if (!pin.chain.every((entry, index) => sameIdentity(entry.id, current.chain[index].id))) {
-    throw new Error('PATH_IDENTITY_CHANGED');
-  }
+  if (!samePin(pin,current)) throw new Error('PATH_IDENTITY_CHANGED');
   return current.id;
 }
 

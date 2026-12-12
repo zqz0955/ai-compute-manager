@@ -9,11 +9,14 @@ import {PassThrough} from 'node:stream';
 import {pathToFileURL} from 'node:url';
 import {createWorkspaceFixture} from './workspace-fixture.mjs';
 import {digest} from '../files.mjs';
-import {createPrivateRoot} from '../lock.mjs';
+// 檔案邊界要和此次受測版本相同，不能混用執行量測工具的版本。
+const {createPrivateRoot}=await import(pathToFileURL(resolve('tools/lock.mjs')));
 
 const windows=process.platform==='win32';
 const fixture=await createWorkspaceFixture('jcm-ssh-poll-',[]);
-const dir=createPrivateRoot(join(fixture.root,'site'));
+let dir;
+try{dir=createPrivateRoot(join(fixture.root,'site'));}
+catch(error){await fixture.clean();throw error;}
 await fixture.recordDirectory(dir);
 async function file(name,value){
   const path=await fixture.createFile(join('site',name),value);

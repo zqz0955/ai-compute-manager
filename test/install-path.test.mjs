@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createWorkspaceFixture } from '../tools/fixtures/workspace-fixture.mjs';
-import { assertPinned, pinPath } from '../tools/lock.mjs';
+import { assertPinned, pinPath, samePin } from '../tools/lock.mjs';
 
 const cli = fileURLToPath(new URL('../tools/rc.mjs', import.meta.url));
 
@@ -61,6 +61,9 @@ test('Junction 或符號連結不通過安裝，已替換的祖先與原本檔�
   assert.equal(existsSync(join(parent, 'install')), false);
 
   const original = pinPath(parent, 'directory');
+  const path=await fixture.createFile(join('parent','file'));
+  const initial=pinPath(path,'file');
+  assert.equal(samePin(initial,pinPath(path,'file')),true);
   assertPinned(original);
   renameSync(parent, substitute);
   const moved = pinPath(substitute, 'directory');
@@ -68,7 +71,16 @@ test('Junction 或符號連結不通過安裝，已替換的祖先與原本檔�
   try {
     mkdirSync(parent);
     const replacement = pinPath(parent, 'directory');
-    try { assert.throws(() => assertPinned(original), /PATH_IDENTITY_CHANGED/); }
+    try {
+      assert.throws(() => assertPinned(original), /PATH_IDENTITY_CHANGED/);
+      const movedFile=join(substitute,'file');
+      renameSync(movedFile,path);
+      try{
+        const current=pinPath(path,'file');
+        assert.equal(current.id.ino,initial.id.ino);
+        assert.equal(samePin(initial,current),false);
+      }finally{renameSync(path,movedFile);}
+    }
     finally {
       assertPinned(replacement);
       assert.equal(lstatSync(parent).isDirectory(), true);
@@ -80,6 +92,7 @@ test('Junction 或符號連結不通過安裝，已替換的祖先與原本檔�
     renameSync(substitute, parent);
   }
   assertPinned(original);
+  assertPinned(initial);
 });
 
 test('相同的目錄尾段無法冒用隔離安裝邊界',{skip:process.platform!=='win32'},async t=>{

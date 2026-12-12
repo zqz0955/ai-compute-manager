@@ -4,7 +4,7 @@ import {validateConfig,validateTokens} from '../tools/config.mjs';
 import {digest,jsonBytes,readJson,replaceJson,snapshotFile} from '../tools/files.mjs';
 import {inventoryData,storageSealName,writeStorageSeal} from '../tools/storage.mjs';
 import {verifyInstallationManifest,marker} from '../tools/manifest.mjs';
-import {acquireInstallationLock,assertPinned,assertPrivateInstallation,pinPath,sameIdentity} from '../tools/lock.mjs';
+import {acquireInstallationLock,assertPinned,assertPrivateInstallation,pinPath,sameIdentity,samePin} from '../tools/lock.mjs';
 import {parseLegacyHistory} from './legacy-history.mjs';
 
 const snapshotLimit=1024*1024;
@@ -47,8 +47,8 @@ export function openSettings(configPath,{requiredConfigSha256}={}){
         if (existsSync(archivePath)!==Boolean(archive) || existsSync(sealPath)!==Boolean(seal)) return false;
         return [...files,tokenFile].every(file=>{
           const current=snapshotFile(file.pin.path,snapshotLimit);
-          assertPinned(file.pin);
-          return sameIdentity(file.pin.id,current.pin.id) && file.sha256===current.sha256;
+          // snapshotFile 已在開啟前與讀完後核對整條實體路徑，直接和啟動時的每層身分比對。
+          return samePin(file.pin,current.pin)&&file.sha256===current.sha256;
         });
       } catch {return false;}
     }

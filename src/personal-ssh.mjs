@@ -6,7 +6,7 @@ import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {digest,readJson,snapshotFile} from '../tools/files.mjs';
-import {absoluteLocalPath,assertPinned,assertPrivateInstallation,pinPath} from '../tools/lock.mjs';
+import {absoluteLocalPath,assertPinned,assertPrivateInstallation,pinPath,samePin} from '../tools/lock.mjs';
 import {fail} from './api-error.mjs';
 import {generationFrames,jsonStream} from './personal-ollama-stream.mjs';
 import {hasKeys} from './inference-http.mjs';
@@ -228,9 +228,9 @@ export function openSshBackend(sitePath){
 
   function checkTrust(){
     if(digest(readFileSync(sshExe))!==config.sshSha256||
-      snapshotFile(config.knownHosts,1048576).sha256!==config.knownSha256||
-      readJson(site.pin.path).sha256!==site.sha256) throw fail('SSH_TRUST_CHANGED');
-    assertPinned(site.pin);
+      snapshotFile(config.knownHosts,1048576).sha256!==config.knownSha256) throw fail('SSH_TRUST_CHANGED');
+    const current=readJson(site.pin.path);
+    if(current.sha256!==site.sha256||!samePin(site.pin,current.pin)) throw fail('SSH_TRUST_CHANGED');
   }
   checkTrust();
 

@@ -16,7 +16,7 @@ const fixture=await createWorkspaceFixture('jcm-personal-cost-',files.map(name=>
 const root=join(fixture.root,'install');
 const cli=(...args)=>JSON.parse(execFileSync(process.execPath,['tools/rc.mjs',...args],{encoding:'utf8',windowsHide:true}));
 let settings,store,server;
-const realOpen=fs.openSync,realRename=fs.renameSync;
+const realOpen=fs.openSync,realRename=fs.renameSync,stat=fs.lstatSync,realpath=fs.realpathSync.native;
 try{
   cli('setup',root,'--personal');
   await fixture.recordDirectory(root);
@@ -42,7 +42,11 @@ try{
   const url='http://127.0.0.1:'+server.address().port;
   const headers={authorization:'Bearer '+token,'content-type':'application/json'};
   const registry=join(root,'tokens.json'),before=readFileSync(registry);
-  let credentialOpens=0,credentialReplacements=0;
+  let credentialOpens=0,credentialReplacements=0,fileStats=0,pathResolutions=0;
+  // 直接計數每次走訪至末端的呼叫；排除父目錄深度不同對兩版比較的影響。
+  const tracked=new Set(['config.json','install-manifest.json','tokens.json'].map(name=>join(root,name)));
+  fs.lstatSync=(path,...args)=>{if(tracked.has(path)) fileStats++;return stat(path,...args);};
+  fs.realpathSync.native=(path,...args)=>{if(tracked.has(path)) pathResolutions++;return realpath(path,...args);};
   fs.openSync=(path,...args)=>{if(path===registry) credentialOpens++;return realOpen(path,...args);};
   fs.renameSync=(a,b)=>{const result=realRename(a,b);if(b===registry) credentialReplacements++;return result;};
   syncBuiltinESMExports();
@@ -55,11 +59,21 @@ try{
   assert.ok(wire.endsWith('data: [DONE]\n\n'));
   const parts=wire.split('\n').filter(line=>line.startsWith('data: {')).map(line=>JSON.parse(line.slice(6)).choices[0]?.delta?.content).filter(Boolean);
   assert.equal(parts.join(''),fragment.repeat(count));
+  const http={fileStats,pathResolutions,credentialOpens};
+  const timings=[];
+  for(let i=0;i<55;i++){
+    const start=performance.now();
+    const valid=settings.verifyRegistry();
+    if(i>=5) timings.push(performance.now()-start);
+    assert.equal(valid,true);
+  }
+  timings.sort((a,b)=>a-b);
   console.log(JSON.stringify({modelRequests:4,completions:1,inputFragments:count,outputBytes:Buffer.byteLength(parts.join('')),
-    contentFrames:parts.length,httpRegistryChecksForChat:checks-modelChecks,registrySaves,credentialOpens,credentialReplacements,
+    contentFrames:parts.length,httpRegistryChecksForChat:checks-modelChecks,registrySaves,...http,credentialReplacements,
+    validation:{runs:timings.length,medianMs:timings[25],p95Ms:timings[47]},
     credentialBytesChanged:!before.equals(readFileSync(registry))}));
 } finally{
-  fs.openSync=realOpen;fs.renameSync=realRename;syncBuiltinESMExports();
+  fs.openSync=realOpen;fs.renameSync=realRename;fs.lstatSync=stat;fs.realpathSync.native=realpath;syncBuiltinESMExports();
   if(server?.listening) await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
   store?.close();settings?.release();await fixture.clean();
 }

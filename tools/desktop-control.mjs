@@ -5,7 +5,7 @@ import {connect} from 'node:net';
 import {dirname,join} from 'node:path';
 import {promisify} from 'node:util';
 import {readJson} from './files.mjs';
-import {assertPinned,assertPrivateInstallation,lockFileName,absoluteLocalPath} from './lock.mjs';
+import {samePin,assertPrivateInstallation,lockFileName,absoluteLocalPath} from './lock.mjs';
 import {boundLock,marker,verifyInstallationManifest} from './manifest.mjs';
 
 const host='127.0.0.1';
@@ -36,8 +36,8 @@ if ($owner.Path -ne $env:ACM_DESKTOP_NODE -or ([DateTimeOffset]$owner.StartTime)
       {env:{...process.env,ACM_DESKTOP_NODE:process.execPath},timeout:6500,windowsHide:true,maxBuffer:4096});
     if(stdout.trim()!=='ACM_PEER_OK'||socket.destroyed||!socket.writable) throw Error();
     for(const item of [lock,config,manifest]){
-      assertPinned(item.pin);
-      if(readJson(item.pin.path).sha256!==item.sha256) throw Error();
+      const current=readJson(item.pin.path);
+      if(!samePin(item.pin,current.pin)||current.sha256!==item.sha256) throw Error();
     }
     return socket;
   }catch{
