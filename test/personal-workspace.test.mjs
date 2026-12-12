@@ -16,10 +16,11 @@ import {createWorkspaceFixture} from '../tools/fixtures/workspace-fixture.mjs';
 
 test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖定，推論為測試替身',
   {skip:process.env.ACM_DASHBOARD_BROWSER!=='1',timeout:60000},async t=>{
-  const require=createRequire(import.meta.url);
-  const {chromium}=require(require.resolve('playwright',{paths:[resolve(dirname(process.execPath),'../node_modules')]}));
   const dir=await createWorkspaceFixture('jcm-personal-browser-',
     ['personal.sqlite','telemetry.sqlite'].flatMap(name=>['','-wal','-shm','-journal'].map(s=>name+s)));
+  for(const name of ['TEMP','TMP','TMPDIR']) process.env[name]=dir.root;
+  const require=createRequire(import.meta.url);
+  const {chromium}=require(require.resolve('playwright',{paths:[resolve(dirname(process.execPath),'../node_modules')]}));
   const store=openPersonalStore(dir.root),telemetry=openTelemetry(dir.root);
   const secret=randomBytes(32).toString('base64url');
   let registry={version:1,tokens:[{id:'owner',sha256:digest(secret),scopes:['personal:read','personal:run','personal:stop','manage:read'],
@@ -53,7 +54,6 @@ test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖�
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   // 只使用一次性瀏覽器與本機服務。測試不讀取日常設定檔或連線外部模型庫。
-  for(const name of ['TEMP','TMP','TMPDIR']) process.env[name]=dir.root;
   browser=await chromium.launch({channel:'chrome',headless:true,
     args:['--disable-background-networking','--disable-component-update','--no-first-run']});
   const page=await browser.newPage({viewport:{width:1366,height:850},locale:'zh-TW'});

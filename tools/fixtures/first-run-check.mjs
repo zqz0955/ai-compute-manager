@@ -5,23 +5,23 @@ import {createRequire} from 'node:module';
 import {dirname,join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
-import {createWorkspaceFixture} from './workspace-fixture.mjs';
+import {installationFixture,recordSlot} from './installation-fixture.mjs';
 
 if(!process.stdin.isTTY||!process.stdout.isTTY) throw Error('PRIVATE_TERMINAL_REQUIRED');
-const require=createRequire(import.meta.url);
-const {chromium}=require(require.resolve('playwright',{paths:[resolve(dirname(process.execPath),'../node_modules')]}));
-const files=['config.json','tokens.json','install-manifest.json','storage-seal.json',
-  ...['controller','telemetry','personal'].flatMap(db=>['','-wal','-shm','-journal'].map(ext=>join('data',db+'.sqlite'+ext)))];
-const fixture=await createWorkspaceFixture('jcm-first-run-',files.map(name=>join('slot',name)));
+const fixture=await installationFixture('jcm-first-run-',['slot']);
 const slot=join(fixture.root,'slot'),lock=join(slot,'maintenance.lock');
 const report={database:'isolated',inference:false};
 const lines=[],original=console.log;
 let browser;
 try{
+  for(const name of ['TEMP','TMP','TMPDIR']) process.env[name]=fixture.root;
+  const require=createRequire(import.meta.url);
+  const {chromium}=require(require.resolve('playwright',{paths:[resolve(dirname(process.execPath),'../node_modules')]}));
   process.argv=[process.execPath,fileURLToPath(new URL('../rc.mjs',import.meta.url)),'first-run',slot];
   console.log=line=>lines.push(...line.split('\n'));
   try{await import('../rc.mjs');}finally{console.log=original;}
   assert.ok(!process.exitCode&&existsSync(lock));
+  await recordSlot(fixture,slot);
   const url=lines.find(s=>/^http:\/\/127\.0\.0\.1:\d+\/personal$/.test(s));
   const owner=lines.find(s=>/^[a-zA-Z0-9_-]{43}$/.test(s));
   assert.ok(url&&owner);
@@ -87,7 +87,6 @@ try{
   if(existsSync(lock)) process.emit('SIGINT');
   for(let i=0;i<100&&existsSync(lock);i++) await delay(100);
   assert.equal(existsSync(lock),false);
-  for(const path of [slot,join(slot,'data')]) if(existsSync(path)) await fixture.recordDirectory(path);
   await fixture.clean();
 }
-console.log('ACM_FIRST_RUN_VERIFIED='+JSON.stringify({...report,lockReleased:true}));
+console.log('ACM_FIRST_RUN_VERIFIED='+JSON.stringify({...report,lockReleased:true},null,2));
