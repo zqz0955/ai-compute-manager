@@ -78,6 +78,8 @@ test('工作區線上簽發、最小權限、用量、輪替與撤銷共用最�
   assert.equal((await call('/acm/v2/stop',secret,'POST')).status,403);
   const connected=await (await call('/v1/acm-connection',secret)).json();
   assert.deepEqual(connected.permissions,['models']);
+  assert.equal(connected.inferenceReady,false);
+  assert.equal(connected.inferenceReason,'SCOPE_REQUIRED');
   const listed=await (await call(root)).json();
   assert.ok(!JSON.stringify(listed).includes(secret));
   const row=listed.keys.find(key=>key.id===view.id);

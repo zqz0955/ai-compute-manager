@@ -9,7 +9,7 @@ const element=(tag,text)=>{
   return node;
 };
 
-export function createApiCenter({get,post,request,notice}){
+export function createApiCenter({get,post,request,notice,stateText}){
   const el=id=>document.getElementById(id);
   const root='/acm/v2/api-keys';
   const editor=el('key-editor'),reveal=el('key-reveal'),secret=el('key-secret');
@@ -176,7 +176,7 @@ export function createApiCenter({get,post,request,notice}){
       if(started!==view) return;
       if(!reply.ok) throw Error(result.error?.message??('HTTP '+reply.status));
       status.textContent='連線成功 · '+result.permissions.map(id=>label[id]).join('、')+
-        (result.inferenceReady?' · 有可用推論設備':' · 目前沒有可用推論設備');
+        (result.inferenceReady?' · 有可用推論設備':' · '+stateText(result.inferenceReason));
     }catch(error){if(started===view) status.textContent=error.message;}
     finally{button.disabled=false;if(started===view) void refresh();}
   });

@@ -18,6 +18,11 @@ const pageButtons=[...document.querySelectorAll('[data-page]')];
 const states={SUCCEEDED:'完成',FAILED:'失敗',HOLD:'待核對',RUNNING:'執行中'};
 const errorNames={
   PERSONAL_SITE_UNAVAILABLE:'個人設備設定尚未就緒。',
+  NO_LIVE_DEVICE:'沒有有效的設備採樣',
+  NO_ELIGIBLE_MODEL:'沒有可用的聊天模型',
+  SITE_FILE_MISSING:'站點設定或信任檔案缺失。請核對 --site 路徑與檔案。',
+  SITE_FILE_PERMISSIONS:'控制器無法安全開啟站點檔案。請核對擁有者與私有目錄權限。',
+  DISPATCH_AUTHORITY_REQUIRED:'僅供監控，尚未取得設備派送權。',
   LINUX_PERSONAL_CUTOVER_REQUIRED:'Linux 控制器可讀取設備，個人推論須完成原站點交接。',
   PERSONAL_PENDING_HOLD:'先前工作需要核對，後續推論暫停。',
   FORMAL_STATE_NEEDS_CHECK:'有可能使用同一資源的服務，個人推論暫停。',
@@ -84,7 +89,7 @@ async function request(path,body,method=body===undefined?'GET':'POST'){
 }
 const get=async path=>(await request(path)).json();
 const post=async(path,body)=>(await request(path,body)).json();
-const apiCenter=createApiCenter({get,post,request,notice});
+const apiCenter=createApiCenter({get,post,request,notice,stateText});
 const modelLibrary=createModelLibrary({el,node,get,post,gib});
 const modelCatalog=createModelCatalog({el,node,post,deviceOptions,gib,planDownload:modelLibrary.planDownload});
 window.addEventListener('pagehide',()=>apiCenter.clear());
@@ -300,6 +305,7 @@ async function refreshDevices(){
     const state=await get('/acm/v2/devices');
     if(latest!==devicesVersion||!token) return;
     const previous=device.value;
+    const priorHold=workspaceState.hold;
     workspaceState=state;
     nodes=state.devices;
     comparison.update(nodes,state);
@@ -309,13 +315,27 @@ async function refreshDevices(){
     const online=nodes.filter(row=>row.status==='ONLINE'&&Date.now()-(row.sampledAt??0)<=15000).length;
     const active=state.concurrency?.active??0;
     el('monitor-status').textContent=active+' 份個人工作執行中';
-    el('settings-site').textContent=state.siteConfigured?'已載入私有運算站點。':'完成設備站點設定後，即可在此查看連線狀態。';
+    const ready=state.inferenceReady?'可受理':stateText(state.inferenceReason??state.hold);
+    el('settings-site').textContent=(state.siteConfigured?'已載入站點。':'目前未載入站點。')+' 個人派送 · '+ready;
+    const checks=nodes.map(item=>{
+      const eligible=item.models?.filter(row=>row.eligible).length??0;
+      const reason=item.status!=='ONLINE'?'採樣過期或無法連線，請核對設備及 SSH 連線。':
+        item.dispatchAuthority==='UNVERIFIED'?'派送權未確認，請核對控制器交接。':
+        eligible?eligible+' 個聊天模型符合最近一次盤點。':
+        item.ollama!=='ONLINE'?stateText(item.ollama):
+        item.dispatchAuthority==='MONITOR_ONLY'?'唯讀監控，尚未取得派送權。':
+        '未找到可用模型，請到模型中心查看安裝與容量。';
+      return node('li',item.label+' · '+reason);
+    });
+    if(state.hold==='PERSONAL_PENDING_HOLD')
+      checks.unshift(node('li','保留未完成標記。請在任務中心查看待核對工作，逐台確認派送權、引擎終態及資源清場。重新啟動不會解除保留。'));
+    el('settings-checks').replaceChildren(...checks);
     el('stop').hidden=!state.browserStopAvailable;
     el('host-stop').hidden=state.browserStopAvailable;
     el('overview-status').replaceChildren(...[
       ['設備採樣有效',online+' / '+nodes.length],
       ['個人工作',active+' / '+(state.concurrency?.limit??1)],
-      ['個人派送',state.hold?stateText(state.hold):state.siteConfigured?'就緒':'等待站點設定']
+      ['個人派送',ready]
     ].map(([label,value])=>{
       const card=node('dl',undefined,'panel');card.append(node('dt',label),node('dd',String(value)));return card;
     }));
@@ -330,7 +350,8 @@ async function refreshDevices(){
     else device.value=Array.from(device.options).find(option=>!option.disabled)?.value??'';
     el('model-policy').textContent=state.modelChanges.reason;
     el('controlled').textContent='等待 '+state.controlled.reason+' 資格與資源狀態核對。';
-    if(!busy && state.hold) notice(stateText(state.hold));
+    if(!busy&&state.hold&&state.hold!==priorHold) notice(stateText(state.hold));
+    if(!state.hold&&priorHold&&el('notice').textContent===stateText(priorHold)) notice('');
     renderModel();
     renderDevices();
     void refreshHistory();
@@ -612,6 +633,8 @@ el('sign-out').addEventListener('click',()=>{
   recentTasks=[];threadPages.clear();taskPages.clear();
   sessionStorage.removeItem(sessionKey);el('threads').replaceChildren();renderThread(null);
   for(const id of ['overview-grid','overview-status','device-grid','monitor-grid','monitor-charts','monitor-samples','task-rows','active-jobs','performance-rows','management-archive-rows']) el(id).replaceChildren();
+  el('settings-site').textContent='';
+  el('settings-checks').replaceChildren();
   el('prompt').value='';
   comparison.clear();
   comparison.update([],{});

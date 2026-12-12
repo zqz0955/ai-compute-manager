@@ -72,6 +72,15 @@ test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖�
   await find('access-token').fill(secret);
   await page.locator('#login-form button').click();
   await page.locator('#overview-grid article').first().waitFor();
+  const available=backend.devices;
+  backend.devices=async()=>devices().map(row=>({...row,models:[],ollama:'OLLAMA_OFFLINE'}));
+  await visit('overview');
+  await find('overview-status').getByText('沒有可用的聊天模型',{exact:true}).waitFor();
+  await visit('settings');
+  await find('settings-checks').getByText(/Ollama 未回應/).first().waitFor();
+  backend.devices=available;
+  await visit('overview');
+  await find('overview-status').getByText('可受理',{exact:true}).waitFor();
   const pages=await page.locator('[data-page]').evaluateAll(items=>items.map(row=>row.dataset.page));
   assert.equal(pages.length,9);
   for(const width of [1366,390]){

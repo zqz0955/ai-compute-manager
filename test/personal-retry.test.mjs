@@ -137,6 +137,29 @@ test('查無收據與格式錯誤不派送、不計推論用量，同一識別�
   assert.equal(f.calls.length,2);
 });
 
+test('設備盤點期間出現 HOLD，預檢和工作都必須停止，清單與連線測試一致',async t=>{
+  const f=await fixture(t);
+  let held=false;
+  f.backend.hold=()=>held?'PERSONAL_PENDING_HOLD':null;
+  const devices=f.backend.devices;
+  f.backend.devices=async()=>{const values=await devices();held=true;return values;};
+  for(const path of ['/v1/acm-preflight','/v1/chat/completions']){
+    held=false;
+    const reply=await f.request(path,f.body);
+    assert.equal((await reply.json()).error?.code,'PERSONAL_PENDING_HOLD');
+  }
+  assert.equal(f.usage(),undefined);
+  assert.equal((await f.status()).status,404);
+  assert.deepEqual(f.calls,[]);
+  for(const path of ['/acm/v2/devices','/v1/acm-connection','/v1/models']){
+    const reply=await f.request(path,null,path==='/acm/v2/devices'?'owner':'first');
+    const view=await reply.json();
+    const readiness=path==='/v1/models'?view.acm_readiness:view;
+    assert.equal(readiness.inferenceReady,false,path);
+    assert.equal(readiness.inferenceReason,'PERSONAL_PENDING_HOLD',path);
+  }
+});
+
 test('預檢與派送共用預算、Auto 選擇及完整輸入檢查，不預約、不記帳、不放寬 HOLD',async t=>{
   const f=await fixture(t);
   const preflight='/v1/acm-preflight';

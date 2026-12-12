@@ -81,6 +81,17 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       requireScope(token,'personal:run');
       if(keys&&!keys.permissions(token).includes(permission)) throw fail('SCOPE_REQUIRED');
     }
+    function readiness(devices,held=backend.hold?.()){
+      // 連線成功不保證目前這把憑證能推論。只描述當下是否至少有一個選項，不預約容量。
+      const online=devices.filter(node=>node.status==='ONLINE');
+      const eligible=online.filter(node=>node.models?.some(row=>row.eligible));
+      const canRun=token.scopes.has('personal:run')&&(!keys||keys.permissions(token).includes('chat'));
+      const busy=stopping||active.size>=limit||[...active.values()].some(entry=>entry.activity.processor==='gpu');
+      const reason=!canRun?'SCOPE_REQUIRED':held||(
+        busy?'BUSY':!online.length?'NO_LIVE_DEVICE':!eligible.length?'NO_ELIGIBLE_MODEL':
+          eligible.every(node=>active.has(node.id))?'BUSY':null);
+      return {inferenceReady:reason===null,inferenceReason:reason};
+    }
     if(keys?.owns(path)){
       return keys.handle({req,res,path,token,get,post,requireScope,requireMethod,requireNoBody,json});
     }
@@ -159,16 +170,16 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
       recheck();
       const permissions=keys.permissions(token);
       keys.record(token);
-      return json(200,{status:'CONNECTED',permissions,
-        inferenceReady:!backend.hold?.()&&devices.some(node=>node.status==='ONLINE'&&node.models.some(row=>row.eligible))});
+      return json(200,{status:'CONNECTED',permissions,...readiness(devices)});
     }
     if(path==='/acm/v2/devices'){
       get('personal:read');
       const devices=await (backend.resources?.()??backend.devices());
       recheck();
+      const hold=backend.hold?.()??null;
       return json(200,{devices,siteConfigured:backend.siteConfigured??(backend!==emptyBackend),
         browserStopAvailable:local&&!!requestStop,busy:active.size>=limit||stopping,concurrency:{active:active.size,limit},
-        hold:backend.hold?.()??null,
+        hold,...readiness(devices,hold),
         controlled:{status:'HOLD',reason:'H3 / H4 / H5 / CLEANUP'},
         modelChanges:{status:'READ_ONLY',reason:'共用 Ollama 模型庫。新增與移除須於設備維護時核對。'}});
     }
@@ -298,7 +309,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     if(path==='/v1/models'){
       get('personal:run');
       permit('models');
-      const data=(await backend.devices()).filter(node=>node.status==='ONLINE').flatMap(node=>node.models.filter(row=>row.eligible).map(row=>({
+      const devices=await backend.devices();
+      const data=devices.filter(node=>node.status==='ONLINE').flatMap(node=>node.models.filter(row=>row.eligible).map(row=>({
         id:node.id+'/'+row.name,object:'model',created:0,owned_by:'acm-personal-ollama',
         acm_context:row.maxContext,acm_max_output:row.maxOutput,acm_gpu:row.gpu??null
       })));
@@ -314,7 +326,7 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
           acm_gpu:(choices.find(row=>row.acm_gpu?.available)??choices.find(row=>row.acm_gpu))?.acm_gpu??null});
       recheck();
       keys?.record(token);
-      return json(200,{object:'list',data,acm_extensions:{preflight:preflightPath,request_lookup:receiptPath},acm_limits:{
+      return json(200,{object:'list',data,acm_readiness:readiness(devices),acm_extensions:{preflight:preflightPath,request_lookup:receiptPath},acm_limits:{
         requestBytes:personalBodyLimit,messageBytes:maximumApiTextBytes,messageCount:maximumApiMessages,
         contextWindows:contexts,contextEstimate:'utf8_bytes',contextBaseOverhead,contextMessageOverhead
       }});
@@ -380,6 +392,8 @@ export function createPersonalApi({store,backend=emptyBackend,keys,requestStop,c
     recheck();
     // 設備查詢會讓出事件迴圈。再查一次後直到寫入主鍵與用量交易前不可等待。
     rejectDuplicate();
+    const heldAfterObservation=backend.hold?.();
+    if(heldAfterObservation) throw fail(heldAfterObservation);
     const prior=thread?store.prior(thread):[],priorTurnCosts=[];
     for(let end=prior.length;end>=2;end-=2)
       priorTurnCosts.push(contextCost(prior.slice(end-2,end))-contextBaseOverhead);

@@ -259,6 +259,15 @@
         <div class="panel service-panel">
           <h2>工作區與初次設定</h2>
           <p id="settings-site" class="muted"></p>
+          <ul id="settings-checks"></ul>
+          <details>
+            <summary>如何接入第一台設備</summary>
+            <p>先向設備管理員取得唯讀 SSH 帳號，從可信主控台核對主機公鑰與指紋。在控制器的私有目錄準備站點描述檔，依安裝指南執行以下指令。</p>
+            <pre><code>node tools/rc.mjs monitor-site &lt;描述檔&gt; &lt;新站點目錄&gt;
+node tools/controller-linux.mjs validate-site &lt;site.json&gt;
+node tools/controller-linux.mjs check-site &lt;site.json&gt;</code></pre>
+            <p>前兩步無需連線，最後一步會讀取設備。使用 --site 載入設定後即可查看監控。推論另需設備端排他派送權、模型核對和可用資源。</p>
+          </details>
           <p>使用桌面入口或控制器維護指令更新工作區登入憑證。設備接入由管理員核對 SSH、模型及資源基線。</p>
           <a class="secondary-link" href="/management#setup">登錄唯讀監控來源</a>
         </div>
