@@ -119,6 +119,13 @@ test('隔離 Chrome：九頁、手機寬度、歷史翻頁、獨立比較與鎖�
   await find('messages').getByText('fixture alpha',{exact:true}).waitFor();
   assert.deepEqual(calls.slice(0,2).sort(),['alpha','beta']);assert.equal(calls.length,3);
   await visit('api');
+  const python=await find('api-python').textContent(),curl=await find('api-curl').textContent();
+  assert.ok(python.includes('trust_env=False')&&python.includes('follow_redirects=False'));
+  assert.equal(curl.match(/curl --disable --noproxy '\*'/g)?.length,2);
+  for(const sample of [python,curl]){
+    assert.ok(sample.includes(new URL(page.url()).origin+'/v1')&&sample.includes('Idempotency-Key'));
+    assert.ok(!sample.includes(secret));
+  }
   await page.locator('#api-budget summary').click();
   await find('api-budget-content').fill('budget');
   await find('api-budget-submit').click();

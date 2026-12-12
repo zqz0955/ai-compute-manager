@@ -22,15 +22,19 @@ export function createApiCenter({get,post,request,notice,stateText}){
   function examples(){
     const model=models.value||'<MODEL_ID>';
     el('api-python').textContent=[
-      'import os, uuid','from openai import OpenAI','',
-      'client = OpenAI(base_url='+JSON.stringify(url)+', api_key=os.environ["ACM_API_KEY"], max_retries=0, timeout=330)',
+      'import os, uuid','import httpx','from openai import OpenAI','',
       'request_id = str(uuid.uuid4())','print(request_id, flush=True)',
-      'reply = client.chat.completions.create(',
-      '    extra_headers={"Idempotency-Key": request_id},',
-      '    model='+JSON.stringify(model)+',',
-      '    messages=[{"role": "user", "content": "Hello"}],',
-      '    max_completion_tokens=128,',
-      ')','print(reply.choices[0].message.content)'
+      'with OpenAI(',
+      '    base_url='+JSON.stringify(url)+', api_key=os.environ["ACM_API_KEY"],',
+      '    http_client=httpx.Client(trust_env=False, follow_redirects=False),',
+      '    max_retries=0, timeout=330,',
+      ') as client:',
+      '    reply = client.chat.completions.create(',
+      '        extra_headers={"Idempotency-Key": request_id},',
+      '        model='+JSON.stringify(model)+',',
+      '        messages=[{"role": "user", "content": "Hello"}],',
+      '        max_completion_tokens=128,',
+      '    )','    print(reply.choices[0].message.content)'
     ].join('\n');
     const auth="printf 'Authorization: Bearer %s\\n' \"$ACM_API_KEY\" |";
     el('api-curl').textContent=[
@@ -38,10 +42,10 @@ export function createApiCenter({get,post,request,notice,stateText}){
       'request_id="cli-$(date +%s)-$RANDOM-$RANDOM-$RANDOM-$RANDOM"',
       'echo "$request_id"',
       auth,
-      "  curl --fail-with-body --silent --show-error -H @- '"+url+"/models'",
+      "  curl --disable --noproxy '*' --fail-with-body --silent --show-error -H @- '"+url+"/models'",
       '',
       auth,
-      "  curl --fail-with-body --silent --show-error -H @- -H \"Idempotency-Key: $request_id\" -H 'Content-Type: application/json' --data '"+JSON.stringify({model,messages:[{role:'user',content:'Hello'}],max_completion_tokens:128})+"' "+
+      "  curl --disable --noproxy '*' --fail-with-body --silent --show-error -H @- -H \"Idempotency-Key: $request_id\" -H 'Content-Type: application/json' --data '"+JSON.stringify({model,messages:[{role:'user',content:'Hello'}],max_completion_tokens:128})+"' "+
         "'"+url+"/chat/completions'",
       'unset ACM_API_KEY'
     ].join('\n');
